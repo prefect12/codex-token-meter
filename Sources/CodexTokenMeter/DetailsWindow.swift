@@ -8,14 +8,17 @@ import UserNotifications
 struct DetailsSnapshot: Codable {
     var all: TokenReport
     var codex: TokenReport
+    var gemini: TokenReport = TokenReport()
     var claude: TokenReport
     var api: TokenReport = TokenReport()
     var recentAll: TokenReport = TokenReport()
     var recentCodex: TokenReport = TokenReport()
+    var recentGemini: TokenReport = TokenReport()
     var recentClaude: TokenReport = TokenReport()
     var recentAPI: TokenReport = TokenReport()
     var modelAll: TokenReport? = nil
     var modelCodex: TokenReport? = nil
+    var modelGemini: TokenReport? = nil
     var modelClaude: TokenReport? = nil
     var modelAPI: TokenReport? = nil
     var modelRangeStart: Date? = nil
@@ -27,6 +30,8 @@ struct DetailsSnapshot: Codable {
     var repoInsightReports: [Int: RepoInsightsReport] = [:]
     var codexRepoInsights: RepoInsightsReport = RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
     var codexRepoInsightReports: [Int: RepoInsightsReport] = [:]
+    var geminiRepoInsights: RepoInsightsReport = RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
+    var geminiRepoInsightReports: [Int: RepoInsightsReport] = [:]
     var claudeRepoInsights: RepoInsightsReport = RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
     var claudeRepoInsightReports: [Int: RepoInsightsReport] = [:]
     var apiRepoInsights: RepoInsightsReport = RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
@@ -41,6 +46,7 @@ struct DetailsSnapshot: Codable {
 struct HourlyRangeReports {
     var all: TokenReport
     var codex: TokenReport
+    var gemini: TokenReport = TokenReport()
     var claude: TokenReport
     var api: TokenReport
 
@@ -48,6 +54,7 @@ struct HourlyRangeReports {
         switch source {
         case .all: return all
         case .codex: return codex
+        case .gemini: return gemini
         case .claude: return claude
         case .api: return api
         }
@@ -953,6 +960,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
     let hourlyDatePopover = NSPopover()
     let hourlyDatePopoverController = HourlyDatePopoverController()
     let visibleCodexSourceSwitch = NSSwitch(frame: .zero)
+    let visibleGeminiSourceSwitch = NSSwitch(frame: .zero)
     let visibleClaudeSourceSwitch = NSSwitch(frame: .zero)
     let visibleAPISourceSwitch = NSSwitch(frame: .zero)
     var isUpdatingCostControls = false
@@ -1427,7 +1435,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             self?.hourlyDatePopover.performClose(nil)
         }
 
-        for sourceSwitch in [visibleCodexSourceSwitch, visibleClaudeSourceSwitch, visibleAPISourceSwitch] {
+        for sourceSwitch in [visibleCodexSourceSwitch, visibleGeminiSourceSwitch, visibleClaudeSourceSwitch, visibleAPISourceSwitch] {
             sourceSwitch.controlSize = .small
             sourceSwitch.isHidden = true
             sourceSwitch.target = self
@@ -1491,6 +1499,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             hourlyLocalized("刷新小时数据", traditionalChinese: "重新整理小時數據", japanese: "時間別データを更新", english: "Refresh hourly data")
         )
         visibleCodexSourceSwitch.setAccessibilityLabel("\(t(.visibleUsageSources)): Codex")
+        visibleGeminiSourceSwitch.setAccessibilityLabel("\(t(.visibleUsageSources)): Gemini")
         visibleClaudeSourceSwitch.setAccessibilityLabel("\(t(.visibleUsageSources)): Claude")
         visibleAPISourceSwitch.setAccessibilityLabel("\(t(.visibleUsageSources)): API")
         paymentCurrencyPopup.target = self
@@ -1737,7 +1746,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         showCombinedFableSwitch.isHidden = !(visible && selectedSettingsSubsection == .quota)
         quotaWarningsSwitch.isHidden = !(visible && selectedSettingsSubsection == .quota)
         profileAPITotalsSwitch.isHidden = !(visible && selectedSettingsSubsection == .data)
-        for sourceSwitch in [visibleCodexSourceSwitch, visibleClaudeSourceSwitch, visibleAPISourceSwitch] {
+        for sourceSwitch in [visibleCodexSourceSwitch, visibleGeminiSourceSwitch, visibleClaudeSourceSwitch, visibleAPISourceSwitch] {
             sourceSwitch.isHidden = !(visible && selectedSettingsSubsection == .appearance)
         }
         guard visible else { return }
@@ -1752,10 +1761,11 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         displayCurrencyPopup.frame = NSRect(x: controlX, y: pageRect.minY + 146, width: controlWidth, height: 36)
         statusPrimaryMetricPopup.frame = NSRect(x: controlX, y: pageRect.minY + 378, width: controlWidth, height: 36)
         statusSecondaryMetricPopup.frame = NSRect(x: controlX, y: pageRect.minY + 448, width: controlWidth, height: 36)
-        let sourceItemWidth = controlWidth / 3
-        visibleCodexSourceSwitch.frame = NSRect(x: controlX + sourceItemWidth - 48, y: pageRect.minY + 300, width: 48, height: 24)
-        visibleClaudeSourceSwitch.frame = NSRect(x: controlX + sourceItemWidth * 2 - 48, y: pageRect.minY + 300, width: 48, height: 24)
-        visibleAPISourceSwitch.frame = NSRect(x: controlX + sourceItemWidth * 3 - 48, y: pageRect.minY + 300, width: 48, height: 24)
+        let sourceColumnWidth = controlWidth / 2
+        visibleCodexSourceSwitch.frame = NSRect(x: controlX + sourceColumnWidth - 48, y: pageRect.minY + 292, width: 48, height: 24)
+        visibleGeminiSourceSwitch.frame = NSRect(x: controlX + sourceColumnWidth * 2 - 48, y: pageRect.minY + 292, width: 48, height: 24)
+        visibleClaudeSourceSwitch.frame = NSRect(x: controlX + sourceColumnWidth - 48, y: pageRect.minY + 324, width: 48, height: 24)
+        visibleAPISourceSwitch.frame = NSRect(x: controlX + sourceColumnWidth * 2 - 48, y: pageRect.minY + 324, width: 48, height: 24)
         profileAPITotalsSwitch.frame = NSRect(x: switchX, y: pageRect.minY + 320, width: 48, height: 24)
         showCombinedFableSwitch.frame = NSRect(x: switchX, y: pageRect.minY + 356, width: 48, height: 24)
         quotaWarningsSwitch.frame = NSRect(x: switchX, y: pageRect.minY + 418, width: 48, height: 24)
@@ -1795,6 +1805,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         profileAPITotalsSwitch.state = AppSettings.profileAPITotalsEnabled ? .on : .off
         let visibleSources = Set(AppSettings.visibleUsageSources)
         visibleCodexSourceSwitch.state = visibleSources.contains(.codex) ? .on : .off
+        visibleGeminiSourceSwitch.state = visibleSources.contains(.gemini) ? .on : .off
         visibleClaudeSourceSwitch.state = visibleSources.contains(.claude) ? .on : .off
         visibleAPISourceSwitch.state = visibleSources.contains(.api) ? .on : .off
     }
@@ -1880,7 +1891,8 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             // Keep this in lockstep with drawOverview: source rows can grow as
             // platforms are enabled, and reset credits can wrap to another row.
             let quotaHeight = quotaRowsPreferredHeight()
-            targetHeight = 590 + overviewResetPanelsHeight(snapshot: snapshot, width: normalizedWidth) + quotaHeight
+            let extraCardsHeight = max(0, overviewCardsHeight() - 176)
+            targetHeight = 590 + extraCardsHeight + overviewResetPanelsHeight(snapshot: snapshot, width: normalizedWidth) + quotaHeight
         case .insights:
             let heatmapHeight: CGFloat = 148
             let topOffset: CGFloat = 78
@@ -1900,7 +1912,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             targetHeight = contentWidth < 900 ? 1_390 : 968
         case .models:
             let tableHeight = snapshot.map { modelListPresentation(for: $0).tableHeight } ?? 132
-            targetHeight = 324 + quotaRowsPreferredHeight() + tableHeight
+            targetHeight = 340 + quotaRowsPreferredHeight() + tableHeight
         case .modelRouting:
             targetHeight = 610 + CGFloat(max(1, modelRoutingControls.visibleProjects.count)) * 82
         case .calendar:
@@ -1937,7 +1949,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         case .diagnostics:
             targetHeight = 714
         case .storage:
-            if selectedDetailsSource == .api {
+            if selectedDetailsSource == .api || selectedDetailsSource == .gemini {
                 targetHeight = 660
             } else if storageSnapshot != nil {
                 let content = NSRect(x: 0, y: 28, width: contentWidth, height: 0)
@@ -1948,7 +1960,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         case .settings:
             targetHeight = settingsContentTopOffset + settingsPanelHeight + settingsBottomPadding
         case .about:
-            targetHeight = 864
+            targetHeight = 926
         }
         return max(minHeight, targetHeight)
     }
@@ -2052,6 +2064,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             return mergedTokenReport(QuotaViewOption.visiblePlatformCases.map { option in
                 switch option {
                 case .codex: return snapshot.codex
+                case .gemini: return snapshot.gemini
                 case .claude: return snapshot.claude
                 case .api: return snapshot.api
                 case .all: return TokenReport(scannedAt: snapshot.all.scannedAt)
@@ -2059,6 +2072,8 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             })
         case .codex:
             return snapshot.codex
+        case .gemini:
+            return snapshot.gemini
         case .claude:
             return snapshot.claude
         case .api:
@@ -2072,6 +2087,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             return mergedTokenReport(QuotaViewOption.visiblePlatformCases.map { option in
                 switch option {
                 case .codex: return snapshot.modelCodex ?? snapshot.codex
+                case .gemini: return snapshot.modelGemini ?? snapshot.gemini
                 case .claude: return snapshot.modelClaude ?? snapshot.claude
                 case .api: return snapshot.modelAPI ?? snapshot.api
                 case .all: return TokenReport(scannedAt: snapshot.all.scannedAt)
@@ -2079,6 +2095,8 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             })
         case .codex:
             return snapshot.modelCodex ?? snapshot.codex
+        case .gemini:
+            return snapshot.modelGemini ?? snapshot.gemini
         case .claude:
             return snapshot.modelClaude ?? snapshot.claude
         case .api:
@@ -3301,6 +3319,7 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
     @objc private func visibleUsageSourcesChanged() {
         var sources = Set<QuotaViewOption>()
         if visibleCodexSourceSwitch.state == .on { sources.insert(.codex) }
+        if visibleGeminiSourceSwitch.state == .on { sources.insert(.gemini) }
         if visibleClaudeSourceSwitch.state == .on { sources.insert(.claude) }
         if visibleAPISourceSwitch.state == .on { sources.insert(.api) }
         guard !sources.isEmpty else {
@@ -3459,8 +3478,8 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         storageExportRect = nil
         storageRefreshRect = nil
 
-        let sourceSelectorWidth: CGFloat = showsDetailsSourceSelector ? min(286, max(246, content.width * 0.31)) : 0
-        let headerTextWidth = showsDetailsSourceSelector ? max(260, content.width - sourceSelectorWidth - 18) : content.width
+        let sourceSelectorWidth: CGFloat = showsDetailsSourceSelector ? preferredDetailsSourceSelectorWidth(contentWidth: content.width) : 0
+        let headerTextWidth = showsDetailsSourceSelector ? max(220, content.width - sourceSelectorWidth - 18) : content.width
         drawText(currentDetailsHeaderTitle, rect: NSRect(x: content.minX, y: content.minY, width: headerTextWidth, height: 34), font: .systemFont(ofSize: 26, weight: .bold), color: .white)
         drawText(currentDetailsHeaderSubtitle, rect: NSRect(x: content.minX, y: content.minY + 36, width: headerTextWidth, height: 20), font: .systemFont(ofSize: 13, weight: .medium), color: NSColor.white.withAlphaComponent(0.56))
         if showsDetailsSourceSelector {
@@ -3536,12 +3555,28 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
         }
     }
 
-    func drawDetailsSourceSelector(content: NSRect, width: CGFloat) {
+    func detailsSourceSelectorOptions() -> [QuotaViewOption] {
         let usesPlatformOnlySources = selectedSection == .costs
-        let options = usesPlatformOnlySources ? QuotaViewOption.visiblePlatformCases : QuotaViewOption.visibleSelectorOptions
+        return usesPlatformOnlySources ? QuotaViewOption.visiblePlatformCases : QuotaViewOption.visibleSelectorOptions
+    }
+
+    func preferredDetailsSourceSelectorWidth(contentWidth: CGFloat) -> CGFloat {
+        let options = detailsSourceSelectorOptions()
+        guard options.count > 1 else { return 0 }
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let gap: CGFloat = options.count >= 5 ? 6 : 8
+        let maxLabelWidth = options.map { measuredTextWidth(detailsSourceTitle($0), font: font) }.max() ?? 44
+        let optionWidth = max(62, ceil(maxLabelWidth) + 22)
+        let preferred = optionWidth * CGFloat(options.count) + gap * CGFloat(options.count - 1)
+        let maxAllowed = max(246, contentWidth - 220)
+        return min(maxAllowed, preferred)
+    }
+
+    func drawDetailsSourceSelector(content: NSRect, width: CGFloat) {
+        let options = detailsSourceSelectorOptions()
         guard options.count > 1 else { return }
         let height: CGFloat = 30
-        let gap: CGFloat = 8
+        let gap: CGFloat = options.count >= 5 ? 6 : 8
         let rect = NSRect(x: content.maxX - width, y: content.minY + 6, width: width, height: height)
         let optionWidth = (rect.width - gap * CGFloat(options.count - 1)) / CGFloat(options.count)
         for (index, option) in options.enumerated() {
@@ -3612,6 +3647,8 @@ final class UsageDetailsView: NSView, NSTextFieldDelegate, NSSearchFieldDelegate
             }
         case .codex:
             return "Codex"
+        case .gemini:
+            return "Gemini"
         case .claude:
             return "Claude"
         case .api:

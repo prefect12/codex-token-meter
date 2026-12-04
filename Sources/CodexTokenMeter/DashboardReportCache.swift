@@ -3,10 +3,11 @@ import Foundation
 // MARK: - Dashboard Report Cache
 
 enum DashboardReportCacheStore {
+    // Version 7 adds Gemini as an independent usage source.
     // Version 6 partitions provider-attributed API usage out of Codex.
     // Version 3 invalidated reports written before per-day events and
     // per-model turn counts were persisted.
-    private static let version = 6
+    private static let version = 7
 
     private struct Entry: Codable {
         let windowHours: Int

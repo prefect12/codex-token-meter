@@ -24,12 +24,19 @@ func requestedQuota(from arguments: [String]) -> QuotaViewOption? {
     }.first
 }
 
-func scanReport(window: WindowOption, source: QuotaViewOption, codexScanner: CodexTokenScanner, claudeScanner: ClaudeTokenScanner) -> TokenReport {
+func scanReport(
+    window: WindowOption,
+    source: QuotaViewOption,
+    codexScanner: CodexTokenScanner,
+    geminiScanner: GeminiTokenScanner = GeminiTokenScanner(rootURLs: AppSettings.geminiLogFolderURLs),
+    claudeScanner: ClaudeTokenScanner
+) -> TokenReport {
     switch source {
     case .all:
         let enabled = Set(QuotaViewOption.visiblePlatformCases)
         var reports: [TokenReport] = []
         if enabled.contains(.codex) { reports.append(codexScanner.scan(window: window, partition: .codex)) }
+        if enabled.contains(.gemini) { reports.append(geminiScanner.scan(window: window)) }
         if enabled.contains(.claude) { reports.append(claudeScanner.scan(window: window)) }
         if enabled.contains(.api) {
             reports.append(mergedTokenReport([
@@ -41,6 +48,8 @@ func scanReport(window: WindowOption, source: QuotaViewOption, codexScanner: Cod
         return mergedTokenReport(reports)
     case .codex:
         return codexScanner.scan(window: window, partition: .codex)
+    case .gemini:
+        return geminiScanner.scan(window: window)
     case .claude:
         return claudeScanner.scan(window: window)
     case .api:
@@ -52,12 +61,19 @@ func scanReport(window: WindowOption, source: QuotaViewOption, codexScanner: Cod
     }
 }
 
-func scanReport(hours: Int, source: QuotaViewOption, codexScanner: CodexTokenScanner, claudeScanner: ClaudeTokenScanner) -> TokenReport {
+func scanReport(
+    hours: Int,
+    source: QuotaViewOption,
+    codexScanner: CodexTokenScanner,
+    geminiScanner: GeminiTokenScanner = GeminiTokenScanner(rootURLs: AppSettings.geminiLogFolderURLs),
+    claudeScanner: ClaudeTokenScanner
+) -> TokenReport {
     switch source {
     case .all:
         let enabled = Set(QuotaViewOption.visiblePlatformCases)
         var reports: [TokenReport] = []
         if enabled.contains(.codex) { reports.append(codexScanner.scan(hours: hours, partition: .codex)) }
+        if enabled.contains(.gemini) { reports.append(geminiScanner.scan(hours: hours)) }
         if enabled.contains(.claude) { reports.append(claudeScanner.scan(hours: hours)) }
         if enabled.contains(.api) {
             reports.append(mergedTokenReport([
@@ -69,6 +85,8 @@ func scanReport(hours: Int, source: QuotaViewOption, codexScanner: CodexTokenSca
         return mergedTokenReport(reports)
     case .codex:
         return codexScanner.scan(hours: hours, partition: .codex)
+    case .gemini:
+        return geminiScanner.scan(hours: hours)
     case .claude:
         return claudeScanner.scan(hours: hours)
     case .api:
@@ -186,6 +204,8 @@ struct SnapshotRedactor {
         result.repoInsightReports = redact(snapshot.repoInsightReports)
         result.codexRepoInsights = redact(snapshot.codexRepoInsights)
         result.codexRepoInsightReports = redact(snapshot.codexRepoInsightReports)
+        result.geminiRepoInsights = redact(snapshot.geminiRepoInsights)
+        result.geminiRepoInsightReports = redact(snapshot.geminiRepoInsightReports)
         result.claudeRepoInsights = redact(snapshot.claudeRepoInsights)
         result.claudeRepoInsightReports = redact(snapshot.claudeRepoInsightReports)
         return result
@@ -250,6 +270,7 @@ func renderHourlyCalendarSnapshot(arguments: [String]) throws -> URL {
 
 func renderDashboardSnapshot(arguments: [String]) throws -> URL {
     let scanner = CodexTokenScanner(rootURLs: AppSettings.logFolderURLs)
+    let geminiScanner = GeminiTokenScanner(rootURLs: AppSettings.geminiLogFolderURLs)
     let claudeScanner = ClaudeTokenScanner(rootURLs: AppSettings.claudeLogFolderURLs)
     let window = requestedWindow(from: arguments) ?? .week
     let requestedQuota = requestedQuota(from: arguments) ?? QuotaViewOption.visibleDefault
@@ -271,6 +292,7 @@ func renderDashboardSnapshot(arguments: [String]) throws -> URL {
     }
     let enabled = Set(QuotaViewOption.visiblePlatformCases)
     let codexReport = quota == .all && enabled.contains(.codex) ? scanner.scan(window: window, partition: .codex) : nil
+    let geminiReport = quota == .all && enabled.contains(.gemini) ? geminiScanner.scan(window: window) : nil
     let claudeReport = quota == .all && enabled.contains(.claude) ? claudeScanner.scan(window: window) : nil
     let apiReport = quota == .all && enabled.contains(.api)
         ? mergedTokenReport([
@@ -280,8 +302,8 @@ func renderDashboardSnapshot(arguments: [String]) throws -> URL {
         ])
         : nil
     let report = quota == .all
-        ? mergedTokenReport([codexReport, claudeReport, apiReport].compactMap { $0 })
-        : scanReport(window: window, source: quota, codexScanner: scanner, claudeScanner: claudeScanner)
+        ? mergedTokenReport([codexReport, geminiReport, claudeReport, apiReport].compactMap { $0 })
+        : scanReport(window: window, source: quota, codexScanner: scanner, geminiScanner: geminiScanner, claudeScanner: claudeScanner)
     let liveLimits = combinedLiveLimits()
     let resetCredits = RateLimitResetCreditsReader().read(timeout: 8)
     let serviceStatus = CodexServiceStatusReader().read()
@@ -294,13 +316,16 @@ func renderDashboardSnapshot(arguments: [String]) throws -> URL {
             accountUsage: accountUsage,
             localReport: report,
             localCodexReport: codexReport,
-            localClaudeReport: claudeReport
+            localGeminiReport: geminiReport,
+            localClaudeReport: claudeReport,
+            localAPIReport: apiReport
         )
         : nil
 
     let state = DashboardState(
         report: report,
         codexReport: codexReport,
+        geminiReport: geminiReport,
         claudeReport: claudeReport,
         apiReport: apiReport,
         profileReport: profileReport,
@@ -344,6 +369,7 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
         return output
     }
     let scanner = CodexTokenScanner(rootURLs: AppSettings.logFolderURLs)
+    let geminiScanner = GeminiTokenScanner(rootURLs: AppSettings.geminiLogFolderURLs)
     let claudeScanner = ClaudeTokenScanner(rootURLs: AppSettings.claudeLogFolderURLs)
     let section = requestedDetailsSection(from: arguments)
     let source = requestedDetailsSource(from: arguments) ?? .all
@@ -361,15 +387,21 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
     let accountUsage = !canRenderWithoutUsage && AppSettings.profileAPITotalsEnabled ? AccountUsageReader().read() : nil
     let resetCredits = canRenderWithoutUsage ? nil : RateLimitResetCreditsReader().read(timeout: 8)
     let codex: TokenReport
+    let gemini: TokenReport
     let claude: TokenReport
+    var combinedGeminiRepoInsightReports: [Int: RepoInsightsReport]?
     var combinedClaudeRepoInsightReports: [Int: RepoInsightsReport]?
     if canRenderWithoutUsage {
         codex = TokenReport(scannedAt: Date())
+        gemini = TokenReport(scannedAt: Date())
         claude = TokenReport(scannedAt: Date())
     } else if section == .costs {
         // The quota-cycle page attributes local usage to each cycle, which
         // needs more than the one-week window the other sections use.
         codex = scanner.scan(days: 365, partition: .codex)
+        let gDetails = geminiScanner.scanWithRepoInsights(days: 365, insightWindows: [7, 30, 90])
+        gemini = gDetails.report
+        combinedGeminiRepoInsightReports = gDetails.repoInsights
         let details = claudeScanner.scanWithRepoInsights(days: 365, insightWindows: [7, 30, 90])
         claude = details.report
         combinedClaudeRepoInsightReports = details.repoInsights
@@ -378,11 +410,17 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
         // reasoning rows with Claude model totals from the same local window.
         // The model page defaults to the visible 90-day range selector.
         codex = scanner.scan(days: 90, partition: .codex)
+        let gDetails = geminiScanner.scanWithRepoInsights(days: 90, insightWindows: [7, 30, 90])
+        gemini = gDetails.report
+        combinedGeminiRepoInsightReports = gDetails.repoInsights
         let details = claudeScanner.scanWithRepoInsights(days: 90, insightWindows: [7, 30, 90])
         claude = details.report
         combinedClaudeRepoInsightReports = details.repoInsights
     } else {
         codex = scanner.scan(window: .week, partition: .codex)
+        let gDetails = geminiScanner.scanWithRepoInsights(days: 7, insightWindows: [7, 30, 90])
+        gemini = gDetails.report
+        combinedGeminiRepoInsightReports = gDetails.repoInsights
         let details = claudeScanner.scanWithRepoInsights(days: 7, insightWindows: [7, 30, 90])
         claude = details.report
         combinedClaudeRepoInsightReports = details.repoInsights
@@ -393,15 +431,27 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
         ExternalAPIUsageStore.readReport(days: apiDays),
         OpenCodeTokenScanner.shared.scan(days: apiDays)
     ])
-    let all = mergedTokenReport([codex, claude, api])
+    let enabledSources = Set(AppSettings.visibleUsageSources)
+    let all = mergedTokenReport([
+        enabledSources.contains(.codex) ? codex : nil,
+        enabledSources.contains(.gemini) ? gemini : nil,
+        enabledSources.contains(.claude) ? claude : nil,
+        enabledSources.contains(.api) ? api : nil
+    ].compactMap { $0 })
     let recentCodex = canRenderWithoutUsage ? TokenReport() : scanner.scan(hours: 48, partition: .codex)
+    let recentGemini = canRenderWithoutUsage ? TokenReport() : geminiScanner.scan(hours: 48)
     let recentClaude = canRenderWithoutUsage ? TokenReport() : claudeScanner.scan(hours: 48)
     let recentAPI = canRenderWithoutUsage ? TokenReport() : mergedTokenReport([
         scanner.scan(hours: 48, partition: .api),
         ExternalAPIUsageStore.readReport(hours: 48),
         OpenCodeTokenScanner.shared.scan(hours: 48)
     ])
-    let recentAll = mergedTokenReport([recentCodex, recentClaude, recentAPI])
+    let recentAll = mergedTokenReport([
+        enabledSources.contains(.codex) ? recentCodex : nil,
+        enabledSources.contains(.gemini) ? recentGemini : nil,
+        enabledSources.contains(.claude) ? recentClaude : nil,
+        enabledSources.contains(.api) ? recentAPI : nil
+    ].compactMap { $0 })
     let codexRepoInsightReports = isModelRoutingSection
         ? [:]
         : scanner.scanRepoInsights(windows: [7, 30, 90], partition: .codex)
@@ -418,41 +468,51 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
             apiRepoInsightReports[days] = report
         }
     }
+    let geminiRepoInsightReports = isModelRoutingSection
+        ? [:]
+        : (combinedGeminiRepoInsightReports ?? geminiScanner.scanRepoInsights(windows: [7, 30, 90]))
     let claudeRepoInsightReports = isModelRoutingSection
         ? [:]
         : (combinedClaudeRepoInsightReports ?? claudeScanner.scanRepoInsights(windows: [7, 30, 90]))
     let repoInsightReports = Dictionary(uniqueKeysWithValues: [7, 30, 90].map { days in
         let report = mergedRepoInsightsReport(
             [
-                codexRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days),
-                claudeRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days),
-                apiRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)
-            ],
+                enabledSources.contains(.codex) ? (codexRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil,
+                enabledSources.contains(.gemini) ? (geminiRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil,
+                enabledSources.contains(.claude) ? (claudeRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil,
+                enabledSources.contains(.api) ? (apiRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil
+            ].compactMap { $0 },
             windowDays: days
         )
         return (days, report)
     })
     let repoInsights = repoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
     let codexRepoInsights = codexRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
+    let geminiRepoInsights = geminiRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
     let claudeRepoInsights = claudeRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
     let apiRepoInsights = apiRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
     snapshot = DetailsSnapshot(
         all: all,
         codex: codex,
+        gemini: gemini,
         claude: claude,
         api: api,
         recentAll: recentAll,
         recentCodex: recentCodex,
+        recentGemini: recentGemini,
         recentClaude: recentClaude,
         recentAPI: recentAPI,
         modelAll: all,
         modelCodex: codex,
+        modelGemini: gemini,
         modelClaude: claude,
         modelAPI: api,
         repoInsights: repoInsights,
         repoInsightReports: repoInsightReports,
         codexRepoInsights: codexRepoInsights,
         codexRepoInsightReports: codexRepoInsightReports,
+        geminiRepoInsights: geminiRepoInsights,
+        geminiRepoInsightReports: geminiRepoInsightReports,
         claudeRepoInsights: claudeRepoInsights,
         claudeRepoInsightReports: claudeRepoInsightReports,
         apiRepoInsights: apiRepoInsights,
@@ -654,6 +714,7 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
     if section == .hours {
         view.onHourlyDateRangeChanged = { start, end in
             let rangeCodex = scanner.scan(from: start, to: end, partition: .codex)
+            let rangeGemini = geminiScanner.scan(from: start, to: end)
             let rangeClaude = claudeScanner.scan(from: start, to: end)
             let rangeAPI = mergedTokenReport([
                 scanner.scan(from: start, to: end, partition: .api),
@@ -663,11 +724,12 @@ func renderDetailsSnapshot(arguments: [String]) throws -> URL {
             let visibleSources = Set(AppSettings.visibleUsageSources)
             let rangeAll = mergedTokenReport([
                 visibleSources.contains(.codex) ? rangeCodex : TokenReport(scannedAt: end),
+                visibleSources.contains(.gemini) ? rangeGemini : TokenReport(scannedAt: end),
                 visibleSources.contains(.claude) ? rangeClaude : TokenReport(scannedAt: end),
                 visibleSources.contains(.api) ? rangeAPI : TokenReport(scannedAt: end)
             ])
             view.applyHourlyRangeReports(
-                HourlyRangeReports(all: rangeAll, codex: rangeCodex, claude: rangeClaude, api: rangeAPI),
+                HourlyRangeReports(all: rangeAll, codex: rangeCodex, gemini: rangeGemini, claude: rangeClaude, api: rangeAPI),
                 from: start,
                 to: end
             )

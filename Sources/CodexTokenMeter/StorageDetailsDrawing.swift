@@ -143,6 +143,8 @@ extension UsageDetailsView {
         switch project.platform {
         case .claude:
             report = snapshot.claudeRepoInsights
+        case .gemini:
+            report = snapshot.geminiRepoInsights
         case .codex:
             report = snapshot.codexRepoInsights
         case .all:
@@ -322,7 +324,7 @@ extension UsageDetailsView {
     }
 
     func layoutStorageControls() {
-        let visible = selectedSection == .storage && selectedDetailsSource != .api && storageSnapshot != nil
+        let visible = selectedSection == .storage && selectedDetailsSource != .api && selectedDetailsSource != .gemini && storageSnapshot != nil
         storageFilterPopup.isHidden = !visible
         storageSortPopup.isHidden = !visible
         storageSearchField.isHidden = !visible
@@ -404,11 +406,23 @@ extension UsageDetailsView {
 
     func drawStoragePage(content: NSRect) {
         let copy = AppLanguage.current.storageCopy
-        if selectedDetailsSource == .api {
+        if selectedDetailsSource == .api || selectedDetailsSource == .gemini {
             let isChinese = AppLanguage.current == .chinese || AppLanguage.current == .traditionalChinese
-            let message = isChinese
-                ? "通过 Codex 运行的 API 会话保存在 rollout 文件中，物理磁盘占用归入 Codex，避免在“总和”中重复计算。API 页只负责非订阅用量和成本归属。"
-                : "API sessions run through Codex live inside rollout files. Their physical bytes stay under Codex to avoid double-counting in Total; API is the non-subscription usage and billing attribution."
+            let title: String
+            let message: String
+            if selectedDetailsSource == .gemini {
+                title = isChinese ? "Gemini 日志存储" : "Gemini log storage"
+                let paths = AppSettings.geminiLogFolderDisplayPath
+                let pathText = paths.isEmpty ? "~/.gemini/antigravity/brain + ~/.gemini/tmp" : paths
+                message = isChinese
+                    ? "当前磁盘空间扫描覆盖 Codex 与 Claude 本地目录；Gemini / Antigravity 本地会话日志位于 \(pathText)，暂未纳入磁盘分类统计。"
+                    : "Disk storage breakdown currently scans Codex and Claude local directories. Gemini / Antigravity session logs live under \(pathText) and are not yet included in disk category totals."
+            } else {
+                title = isChinese ? "API 日志存储" : "API log storage"
+                message = isChinese
+                    ? "通过 Codex 运行的 API 会话保存在 rollout 文件中，物理磁盘占用归入 Codex，避免在“总和”中重复计算。API 页只负责非订阅用量和成本归属。"
+                    : "API sessions run through Codex live inside rollout files. Their physical bytes stay under Codex to avoid double-counting in Total; API is the non-subscription usage and billing attribution."
+            }
             let font = NSFont.systemFont(ofSize: 12, weight: .medium)
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byWordWrapping
@@ -420,7 +434,7 @@ extension UsageDetailsView {
             ).height)
             let rect = NSRect(x: content.minX, y: content.minY + 78, width: content.width, height: 50 + textHeight + 18)
             drawPanel(rect)
-            drawText(isChinese ? "API 日志存储" : "API log storage", rect: NSRect(x: rect.minX + 16, y: rect.minY + 16, width: rect.width - 32, height: 22), font: .systemFont(ofSize: 16, weight: .bold), color: .white)
+            drawText(title, rect: NSRect(x: rect.minX + 16, y: rect.minY + 16, width: rect.width - 32, height: 22), font: .systemFont(ofSize: 16, weight: .bold), color: .white)
             drawMultilineText(message,
                 rect: NSRect(x: rect.minX + 16, y: rect.minY + 50, width: rect.width - 32, height: textHeight),
                 font: font, color: NSColor.white.withAlphaComponent(0.58))

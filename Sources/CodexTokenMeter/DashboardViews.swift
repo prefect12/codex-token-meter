@@ -379,6 +379,8 @@ final class UsageChartView: NSView {
     var hours: [HourUsage] = [] { didSet { hoveredIndex = nil; needsDisplay = true } }
     var codexDays: [DayUsage] = [] { didSet { needsDisplay = true } }
     var codexHours: [HourUsage] = [] { didSet { needsDisplay = true } }
+    var geminiDays: [DayUsage] = [] { didSet { needsDisplay = true } }
+    var geminiHours: [HourUsage] = [] { didSet { needsDisplay = true } }
     var claudeDays: [DayUsage] = [] { didSet { needsDisplay = true } }
     var claudeHours: [HourUsage] = [] { didSet { needsDisplay = true } }
     var apiDays: [DayUsage] = [] { didSet { needsDisplay = true } }
@@ -609,6 +611,7 @@ final class UsageChartView: NSView {
         let title: String
         let usage: Usage
         let codexUsage: Usage?
+        let geminiUsage: Usage?
         let claudeUsage: Usage?
         let apiUsage: Usage?
 
@@ -623,6 +626,7 @@ final class UsageChartView: NSView {
             title = formatter.string(from: hour)
             usage = series[hoveredIndex].usage
             codexUsage = usageForHour(hour, in: codexHours)
+            geminiUsage = usageForHour(hour, in: geminiHours)
             claudeUsage = usageForHour(hour, in: claudeHours)
             apiUsage = usageForHour(hour, in: apiHours)
         } else {
@@ -630,6 +634,7 @@ final class UsageChartView: NSView {
             title = days[hoveredIndex].day
             usage = days[hoveredIndex].usage
             codexUsage = usageForDay(title, in: codexDays)
+            geminiUsage = usageForDay(title, in: geminiDays)
             claudeUsage = usageForDay(title, in: claudeDays)
             apiUsage = usageForDay(title, in: apiDays)
         }
@@ -637,11 +642,25 @@ final class UsageChartView: NSView {
         var lines = [
             TooltipLine(text: title, color: NSColor.white.withAlphaComponent(0.9), isTitle: true)
         ]
-        if let codexUsage, let claudeUsage, let apiUsage,
-           codexUsage.total + claudeUsage.total + apiUsage.total > 0 {
-            lines.append(TooltipLine(text: "Codex      \(compact(codexUsage.total))", color: platformBrandColor(.codex), isTitle: false))
-            lines.append(TooltipLine(text: "Claude     \(compact(claudeUsage.total))", color: platformBrandColor(.claude), isTitle: false))
-            lines.append(TooltipLine(text: "API        \(compact(apiUsage.total))", color: platformBrandColor(.api), isTitle: false))
+        let codexTotal: Int64 = codexUsage?.total ?? 0
+        let geminiTotal: Int64 = geminiUsage?.total ?? 0
+        let claudeTotal: Int64 = claudeUsage?.total ?? 0
+        let apiTotal: Int64 = apiUsage?.total ?? 0
+        let combinedPlatformTotal: Int64 = codexTotal + geminiTotal + claudeTotal + apiTotal
+        if combinedPlatformTotal > 0 {
+            let visible = QuotaViewOption.visiblePlatformCases
+            if visible.contains(.codex), let codexUsage {
+                lines.append(TooltipLine(text: "Codex      \(compact(codexUsage.total))", color: platformBrandColor(.codex), isTitle: false))
+            }
+            if visible.contains(.gemini), let geminiUsage {
+                lines.append(TooltipLine(text: "Gemini     \(compact(geminiUsage.total))", color: platformBrandColor(.gemini), isTitle: false))
+            }
+            if visible.contains(.claude), let claudeUsage {
+                lines.append(TooltipLine(text: "Claude     \(compact(claudeUsage.total))", color: platformBrandColor(.claude), isTitle: false))
+            }
+            if visible.contains(.api), let apiUsage {
+                lines.append(TooltipLine(text: "API        \(compact(apiUsage.total))", color: platformBrandColor(.api), isTitle: false))
+            }
         }
         lines.append(contentsOf: [
             TooltipLine(text: "\(t(.input))       \(compact(usage.input))", color: NSColor.white.withAlphaComponent(0.62), isTitle: false),
@@ -709,6 +728,8 @@ final class UsageChartView: NSView {
         switch target {
         case .codex:
             return NSColor(calibratedRed: 0.45, green: 0.50, blue: 1.00, alpha: 1.0)
+        case .gemini:
+            return NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
         case .claude:
             return NSColor(calibratedRed: 0.898, green: 0.420, blue: 0.278, alpha: 1.0)
         case .all:
@@ -1028,6 +1049,7 @@ final class PlatformQuotaRingsOverviewView: NSView {
     var limits: [LiveRateLimit] = [] { didSet { needsDisplay = true } }
     var report = TokenReport(scannedAt: Date()) { didSet { needsDisplay = true } }
     var codexReport: TokenReport? { didSet { needsDisplay = true } }
+    var geminiReport: TokenReport? { didSet { needsDisplay = true } }
     var claudeReport: TokenReport? { didSet { needsDisplay = true } }
     var apiReport: TokenReport? { didSet { needsDisplay = true } }
     var serviceStatus: CodexServiceStatusSnapshot? { didSet { needsDisplay = true } }
@@ -1067,38 +1089,84 @@ final class PlatformQuotaRingsOverviewView: NSView {
         super.draw(dirtyRect)
         hoverRegions.removeAll()
         let codex = codexLimit(from: limits)
+        let gemini = limits.first { $0.id == QuotaViewOption.gemini.liveLimitID }
         let claude = limits.first { $0.id == QuotaViewOption.claude.liveLimitID }
         let fable = limits.first { $0.id == claudeFableLiveLimitID }
         let enabled = QuotaViewOption.visiblePlatformCases
-        let subscriptionSources = enabled.filter { $0 == .codex || $0 == .claude }
-        let showsFable = enabled.contains(.claude) && AppSettings.showCombinedFableEnabled && fable != nil
-        for source in subscriptionSources {
+        let ringSources = enabled.filter { $0 == .codex || $0 == .gemini || $0 == .claude }
+        let showsFable = enabled.contains(.claude) && AppSettings.showCombinedFableEnabled && fable != nil && ringSources.count <= 2
+        let ringRadius: CGFloat = ringSources.count >= 3 ? 39 : 46
+        let ringLineWidth: CGFloat = ringSources.count >= 3 ? 8.5 : 10
+
+        for (index, source) in ringSources.enumerated() {
             let centerRatio: CGFloat
-            if subscriptionSources.count == 1 {
+            if ringSources.count == 1 {
                 centerRatio = showsFable ? 0.38 : 0.5
-            } else if source == .codex {
-                centerRatio = showsFable ? 0.25 : 0.27
+            } else if ringSources.count == 2 {
+                if index == 0 {
+                    centerRatio = showsFable ? 0.25 : 0.27
+                } else {
+                    centerRatio = showsFable ? 0.62 : 0.73
+                }
             } else {
-                centerRatio = showsFable ? 0.62 : 0.73
+                centerRatio = [0.19, 0.50, 0.81][index]
             }
-            drawRingBlock(
-                title: source == .codex ? "Codex" : "Claude",
-                target: source,
-                limit: source == .codex ? codex : claude,
-                metric: source == .codex ? AppSettings.codexHomeRingMetric : AppSettings.claudeHomeRingMetric,
-                center: NSPoint(x: bounds.minX + bounds.width * centerRatio, y: bounds.minY + 66),
-                fableWindow: source == .claude ? fable?.secondary : nil
-            )
+            let center = NSPoint(x: bounds.minX + bounds.width * centerRatio, y: bounds.minY + 66)
+            switch source {
+            case .codex:
+                drawRingBlock(
+                    title: "Codex",
+                    target: .codex,
+                    limit: codex,
+                    metric: AppSettings.codexHomeRingMetric,
+                    center: center,
+                    radius: ringRadius,
+                    lineWidth: ringLineWidth
+                )
+            case .gemini:
+                if let gemini {
+                    let metric: HomeQuotaRingMetric = gemini.secondary != nil ? .weekly : .fiveHour
+                    drawRingBlock(
+                        title: "Gemini",
+                        target: .gemini,
+                        limit: gemini,
+                        metric: metric,
+                        center: center,
+                        radius: ringRadius,
+                        lineWidth: ringLineWidth
+                    )
+                } else {
+                    drawGeminiLocalRingBlock(
+                        center: center,
+                        radius: ringRadius,
+                        lineWidth: ringLineWidth,
+                        report: geminiReport
+                    )
+                }
+            case .claude:
+                drawRingBlock(
+                    title: "Claude",
+                    target: .claude,
+                    limit: claude,
+                    metric: AppSettings.claudeHomeRingMetric,
+                    center: center,
+                    radius: ringRadius,
+                    lineWidth: ringLineWidth,
+                    fableWindow: fable?.secondary
+                )
+            case .api, .all:
+                break
+            }
         }
         if showsFable, let fable {
             drawFableSatellite(
                 limit: fable,
-                center: NSPoint(x: bounds.minX + bounds.width * (subscriptionSources.count == 1 ? 0.74 : 0.89), y: bounds.minY + 88)
+                center: NSPoint(x: bounds.minX + bounds.width * (ringSources.count == 1 ? 0.74 : 0.89), y: bounds.minY + 88)
             )
         }
 
         let table = NSRect(x: bounds.minX, y: bounds.minY + 172, width: bounds.width, height: max(44, bounds.height - 172))
-        drawQuotaTable(table: table, codex: codex, claude: claude)
+        drawQuotaTable(table: table, codex: codex, gemini: gemini, claude: claude)
 
     }
 
@@ -1113,13 +1181,11 @@ final class PlatformQuotaRingsOverviewView: NSView {
         limits.first { $0.id == QuotaViewOption.codex.liveLimitID }
     }
 
-    private func drawRingBlock(title: String, target: QuotaViewOption, limit: LiveRateLimit?, metric: HomeQuotaRingMetric, center: NSPoint, fableWindow: RateWindow? = nil) {
+    private func drawRingBlock(title: String, target: QuotaViewOption, limit: LiveRateLimit?, metric: HomeQuotaRingMetric, center: NSPoint, radius: CGFloat = 46, lineWidth: CGFloat = 10, fableWindow: RateWindow? = nil) {
         let window = selectedWindow(from: limit, metric: metric)
         let percent = displayedRemainingPercent(window, target: target)
         let accent = displayedRemainingColor(window, target: target, percent: percent)
         let labelColor = platformBrandColor(target)
-        let radius: CGFloat = 46
-        let lineWidth: CGFloat = 10
         drawRing(center: center, radius: radius, lineWidth: lineWidth, percent: percent, color: accent)
         if let comparison = remainingComparison(for: window) {
             drawExpectedRemainingMarker(
@@ -1131,7 +1197,8 @@ final class PlatformQuotaRingsOverviewView: NSView {
             )
         }
         let value = percent < 0 ? "--" : "\(Int(round(percent)))%"
-        drawText(value, rect: NSRect(x: center.x - 50, y: center.y - 14, width: 100, height: 30), font: .monospacedDigitSystemFont(ofSize: 24, weight: .bold), color: .white, alignment: .center)
+        let valueFontSize: CGFloat = radius < 42 ? 20 : 24
+        drawText(value, rect: NSRect(x: center.x - 50, y: center.y - 14, width: 100, height: 30), font: .monospacedDigitSystemFont(ofSize: valueFontSize, weight: .bold), color: .white, alignment: .center)
         drawText(title, rect: NSRect(x: center.x - 66, y: center.y + 51, width: 132, height: 19), font: .systemFont(ofSize: 14, weight: .bold), color: labelColor, alignment: .center)
         drawText(metric.title, rect: NSRect(x: center.x - 66, y: center.y + 70, width: 132, height: 16), font: .systemFont(ofSize: 10.5, weight: .semibold), color: NSColor.white.withAlphaComponent(0.62), alignment: .center)
         drawText(resetSubtitle(window), rect: NSRect(x: center.x - 66, y: center.y + 86, width: 132, height: 15), font: .systemFont(ofSize: 10, weight: .semibold), color: NSColor.white.withAlphaComponent(0.42), alignment: .center)
@@ -1139,6 +1206,55 @@ final class PlatformQuotaRingsOverviewView: NSView {
             rect: NSRect(x: center.x - 62, y: center.y - 58, width: 124, height: 160),
             tooltip: ringTooltip(title: title, target: target, window: window, metric: metric, capturedAt: limit?.capturedAt, fableWindow: fableWindow)
         ))
+    }
+
+    private func drawGeminiLocalRingBlock(center: NSPoint, radius: CGFloat, lineWidth: CGFloat, report: TokenReport?) {
+        let usage = report?.usage ?? Usage()
+        let hasInput = usage.input > 0
+        let percent = hasInput ? usage.cachePercent : -1
+        let brand = platformBrandColor(.gemini)
+        let accent = hasInput ? brand : NSColor.white.withAlphaComponent(0.28)
+        drawRing(center: center, radius: radius, lineWidth: lineWidth, percent: percent, color: accent)
+
+        let value = hasInput ? "\(Int(round(percent)))%" : "--"
+        let valueFontSize: CGFloat = radius < 42 ? 20 : 24
+        drawText(value, rect: NSRect(x: center.x - 50, y: center.y - 14, width: 100, height: 30), font: .monospacedDigitSystemFont(ofSize: valueFontSize, weight: .bold), color: .white, alignment: .center)
+        drawText("Gemini", rect: NSRect(x: center.x - 66, y: center.y + 51, width: 132, height: 19), font: .systemFont(ofSize: 14, weight: .bold), color: brand, alignment: .center)
+        drawText(t(.cacheHit), rect: NSRect(x: center.x - 66, y: center.y + 70, width: 132, height: 16), font: .systemFont(ofSize: 10.5, weight: .semibold), color: NSColor.white.withAlphaComponent(0.62), alignment: .center)
+        let tokenSubtitle: String
+        if usage.total > 0 {
+            let prefix = AppLanguage.current == .english ? "Local" : "本地"
+            tokenSubtitle = "\(prefix) · \(compactDashboardMetric(usage.total))"
+        } else {
+            tokenSubtitle = t(.geminiNoLocalUsage)
+        }
+        drawText(tokenSubtitle, rect: NSRect(x: center.x - 66, y: center.y + 86, width: 132, height: 15), font: .systemFont(ofSize: 10, weight: .semibold), color: NSColor.white.withAlphaComponent(0.42), alignment: .center)
+        hoverRegions.append((
+            rect: NSRect(x: center.x - 62, y: center.y - 58, width: 124, height: 160),
+            tooltip: geminiRingTooltip(report: report)
+        ))
+    }
+
+    private func geminiRingTooltip(report: TokenReport?) -> String {
+        var lines = [
+            "Gemini · \(t(.cacheHit))",
+            t(.geminiNoQuotaAPINote)
+        ]
+        if let report, report.usage.total > 0 {
+            lines.append("\(t(.cacheHit)) \(String(format: "%.1f%%", report.usage.cachePercent))")
+            lines.append("\(t(.input)) \(formatFull(report.usage.input))")
+            lines.append("\(t(.cached)) \(formatFull(report.usage.cachedInput))")
+            lines.append("\(t(.fresh)) \(formatFull(report.usage.freshInput))")
+            lines.append("\(t(.output)) \(formatFull(report.usage.output))")
+            lines.append("\(t(.sessions)) \(report.sessions) · \(t(.turns)) \(report.turns)")
+            let estimate = APICostEstimator.estimate(report: report)
+            if estimate.hasPricedUsage {
+                lines.append("\(t(.apiEquivalent)) \(displayAPIMoney(estimate.usdValue))")
+            }
+        } else {
+            lines.append(t(.geminiNoLocalUsage))
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func drawFableSatellite(limit: LiveRateLimit, center: NSPoint) {
@@ -1227,7 +1343,7 @@ final class PlatformQuotaRingsOverviewView: NSView {
         marker.stroke()
     }
 
-    private func drawQuotaTable(table: NSRect, codex: LiveRateLimit?, claude: LiveRateLimit?) {
+    private func drawQuotaTable(table: NSRect, codex: LiveRateLimit?, gemini: LiveRateLimit?, claude: LiveRateLimit?) {
         statusHitRects.removeAll()
         NSColor.white.withAlphaComponent(0.055).setFill()
         NSBezierPath(roundedRect: table, xRadius: 8, yRadius: 8).fill()
@@ -1252,6 +1368,8 @@ final class PlatformQuotaRingsOverviewView: NSView {
             switch source {
             case .codex:
                 drawTableRow(table: table, y: y, title: "Codex", target: .codex, limit: codex, report: codexReport)
+            case .gemini:
+                drawTableRow(table: table, y: y, title: "Gemini", target: .gemini, limit: gemini, report: geminiReport)
             case .claude:
                 drawTableRow(table: table, y: y, title: "Claude", target: .claude, limit: claude, report: claudeReport)
             case .api:
@@ -1282,9 +1400,13 @@ final class PlatformQuotaRingsOverviewView: NSView {
     }
 
     private func platformStatus(target: QuotaViewOption) -> (text: String, color: NSColor) {
+        if target == .gemini {
+            let hasData = (geminiReport?.usage.total ?? 0) > 0
+            return (hasData ? t(.geminiLocalTracked) : t(.geminiNoLocalUsage), hasData ? platformBrandColor(.gemini) : NSColor.white.withAlphaComponent(0.28))
+        }
         if target == .api {
             let hasData = (apiReport?.usage.total ?? 0) > 0
-            return (hasData ? "Tracked" : "No data", hasData ? NSColor.systemTeal : NSColor.white.withAlphaComponent(0.28))
+            return (hasData ? t(.geminiLocalTracked) : t(.geminiNoLocalUsage), hasData ? NSColor.systemTeal : NSColor.white.withAlphaComponent(0.28))
         }
         let snapshot = target == .codex ? serviceStatus : claudeServiceStatus
         guard let snapshot else {
@@ -1294,6 +1416,9 @@ final class PlatformQuotaRingsOverviewView: NSView {
     }
 
     private func serviceStatusTooltip(title: String, target: QuotaViewOption) -> String {
+        if target == .gemini {
+            return "\(title)\n\(t(.geminiDescription))\n\(t(.geminiNoQuotaAPINote))"
+        }
         if target == .api {
             return "\(title)\nNon-subscription API usage attributed by provider or provider-qualified model ID, plus the optional local import file."
         }
@@ -1381,6 +1506,8 @@ final class PlatformQuotaRingsOverviewView: NSView {
         switch target {
         case .codex:
             return NSColor(calibratedRed: 0.45, green: 0.50, blue: 1.00, alpha: 1.0)
+        case .gemini:
+            return NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
         case .claude:
             return NSColor(calibratedRed: 0.898, green: 0.420, blue: 0.278, alpha: 1.0)
         case .all:
@@ -1433,7 +1560,9 @@ final class PlatformQuotaRingsOverviewView: NSView {
 
     private func rowTooltip(title: String, target: QuotaViewOption, limit: LiveRateLimit?, report: TokenReport?) -> String {
         var lines = [title]
-        if let limit {
+        if target == .gemini, limit == nil {
+            lines.append(t(.geminiNoQuotaAPINote))
+        } else if let limit {
             if let primary = limit.primary {
                 lines.append("5h \(t(.remaining)) \(Int(round(primary.remainingPercent)))% · \(t(.reset)) \(compactResetRelative(primary.resetsAt))")
             } else {
@@ -1664,7 +1793,11 @@ final class DashboardView: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { preferredPopoverSize }
     var preferredPopoverSize: NSSize {
-        state.selectedQuota == .all ? Self.allOverviewSize : Self.singlePlatformSize
+        if state.selectedQuota == .all {
+            let extraRows = max(0, QuotaViewOption.visiblePlatformCases.count - 3)
+            return NSSize(width: Self.allOverviewSize.width, height: Self.allOverviewSize.height + CGFloat(extraRows) * 46)
+        }
+        return Self.singlePlatformSize
     }
 
     func update(_ state: DashboardState) {
@@ -1691,6 +1824,8 @@ final class DashboardView: NSView {
         let apiEstimate = APICostEstimator.estimate(report: report)
         let externalAPI = ExternalAPICostStore.read()
         let showsComparisonTable = state.selectedQuota == .all
+        let usesLocalMetricsCard = state.selectedQuota == .api
+        let usesGeminiLocalRings = state.selectedQuota == .gemini && displayLimit == nil
         let quotaStyle = QuotaDisplayStyle.current
 
         configureQuotaSegment()
@@ -1699,13 +1834,14 @@ final class DashboardView: NSView {
         platformQuotaView.limits = state.liveLimits
         platformQuotaView.report = report
         platformQuotaView.codexReport = state.codexReport
+        platformQuotaView.geminiReport = state.geminiReport
         platformQuotaView.claudeReport = state.claudeReport
         platformQuotaView.apiReport = state.apiReport
         platformQuotaView.serviceStatus = state.serviceStatus
         platformQuotaView.claudeServiceStatus = state.claudeServiceStatus
         platformQuotaView.isHidden = !showsComparisonTable
         apiUsageMetrics.usage = report.usage
-        apiUsageMetrics.isHidden = state.selectedQuota != .api
+        apiUsageMetrics.isHidden = !usesLocalMetricsCard
 
         let primary = displayLimit?.primary
         let weekly = displayLimit?.secondary
@@ -1718,6 +1854,98 @@ final class DashboardView: NSView {
         let primaryTooltipHeader = "\(state.selectedQuota.shortTitle) \(t(.fiveHourLeft))"
         let weeklyTooltipHeader = "\(state.selectedQuota.shortTitle) \(t(.weeklyLeft))"
         let quotaDataUpdatedTooltip = dataUpdatedText(displayLimit?.capturedAt)
+        if usesGeminiLocalRings {
+            let geminiBrand = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
+            let cachePercent = report.usage.input > 0 ? report.usage.cachePercent : -1
+            let cacheSub = report.usage.input > 0
+                ? "\(compact(report.usage.freshInput)) \(t(.fresh).lowercased())"
+                : t(.geminiNoLocalUsage)
+            primaryRing.percent = cachePercent
+            primaryRing.title = t(.cacheHit)
+            primaryRing.subtitle = cacheSub
+            primaryRing.color = cachePercent < 0 ? NSColor.white.withAlphaComponent(0.28) : geminiBrand
+            primaryRing.tooltipHeader = nil
+            primaryRing.dataUpdatedTooltip = nil
+            primaryRing.resetTooltip = nil
+            primaryRing.remainingComparison = nil
+
+            primaryBullet.actualRemainingPercent = cachePercent
+            primaryBullet.title = t(.cacheHit)
+            primaryBullet.subtitle = cacheSub
+            primaryBullet.color = primaryRing.color
+            primaryBullet.tooltipHeader = nil
+            primaryBullet.dataUpdatedTooltip = nil
+            primaryBullet.resetTooltip = nil
+            primaryBullet.remainingComparison = nil
+
+            let topModel = report.modelBreakdown.first
+            let topShare: Double
+            let topModelSubtitle: String
+            if let topModel, report.usage.total > 0 {
+                topShare = min(100, max(0, Double(topModel.usage.total) / Double(report.usage.total) * 100))
+                topModelSubtitle = shortenedGeminiModelLabel(topModel.name)
+            } else {
+                topShare = -1
+                topModelSubtitle = "--"
+            }
+            let modelRingColor = topShare < 0
+                ? NSColor.white.withAlphaComponent(0.28)
+                : NSColor(calibratedRed: 0.45, green: 0.50, blue: 1.00, alpha: 1.0)
+            weeklyRing.percent = topShare
+            weeklyRing.title = t(.geminiTopModelShare)
+            weeklyRing.subtitle = topModelSubtitle
+            weeklyRing.color = modelRingColor
+            weeklyRing.tooltipHeader = nil
+            weeklyRing.dataUpdatedTooltip = nil
+            weeklyRing.resetTooltip = nil
+            weeklyRing.remainingComparison = nil
+
+            weeklyBullet.actualRemainingPercent = topShare
+            weeklyBullet.title = t(.geminiTopModelShare)
+            weeklyBullet.subtitle = topModelSubtitle
+            weeklyBullet.color = modelRingColor
+            weeklyBullet.tooltipHeader = nil
+            weeklyBullet.dataUpdatedTooltip = nil
+            weeklyBullet.resetTooltip = nil
+            weeklyBullet.remainingComparison = nil
+
+            let activityPercent: Double
+            let activitySubtitle: String
+            if state.selectedWindow == .day {
+                let activeHours = report.byHour.filter { $0.usage.total > 0 }.count
+                activityPercent = Double(activeHours) / 24.0 * 100.0
+                activitySubtitle = "\(activeHours)/24h"
+            } else {
+                let totalDays = state.selectedWindow == .week ? 7 : 30
+                let activeDays = report.byDay.filter { $0.usage.total > 0 }.count
+                activityPercent = min(100, Double(activeDays) / Double(totalDays) * 100.0)
+                activitySubtitle = "\(activeDays)/\(totalDays)d"
+            }
+            cacheRing.percent = report.usage.total > 0 ? activityPercent : -1
+            cacheRing.title = t(.geminiWindowActivity)
+            cacheRing.subtitle = activitySubtitle
+            cacheRing.color = report.usage.total > 0 ? .systemGreen : NSColor.white.withAlphaComponent(0.28)
+            cacheRing.tooltipHeader = nil
+            cacheRing.dataUpdatedTooltip = nil
+            cacheRing.resetTooltip = nil
+            cacheRing.remainingComparison = nil
+
+            cacheBullet.actualRemainingPercent = cacheRing.percent
+            cacheBullet.title = t(.geminiWindowActivity)
+            cacheBullet.subtitle = activitySubtitle
+            cacheBullet.color = cacheRing.color
+            cacheBullet.tooltipHeader = nil
+            cacheBullet.dataUpdatedTooltip = nil
+            cacheBullet.resetTooltip = nil
+            cacheBullet.remainingComparison = nil
+
+            primaryRing.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .rings
+            primaryBullet.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .bullet
+            weeklyRing.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .rings
+            weeklyBullet.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .bullet
+            cacheRing.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle == .bullet
+            cacheBullet.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .bullet
+        } else {
         primaryRing.percent = primaryRemainingPercent
         primaryRing.title = t(.fiveHourLeft)
         primaryRing.subtitle = primary.map { "\(t(.reset)) \(compactResetRelative($0.resetsAt))" } ?? missingLiveLimitSubtitle
@@ -1726,7 +1954,7 @@ final class DashboardView: NSView {
         primaryRing.dataUpdatedTooltip = quotaDataUpdatedTooltip
         primaryRing.resetTooltip = primary?.resetsAt.map { relative($0) }
         primaryRing.remainingComparison = primaryComparison
-        primaryRing.isHidden = showsComparisonTable || state.selectedQuota == .api || quotaStyle != .rings
+        primaryRing.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .rings
 
         primaryBullet.actualRemainingPercent = primaryRemainingPercent
         primaryBullet.title = t(.fiveHourLeft)
@@ -1736,7 +1964,7 @@ final class DashboardView: NSView {
         primaryBullet.dataUpdatedTooltip = quotaDataUpdatedTooltip
         primaryBullet.resetTooltip = primary?.resetsAt.map { relative($0) }
         primaryBullet.remainingComparison = primaryComparison
-        primaryBullet.isHidden = showsComparisonTable || state.selectedQuota == .api || quotaStyle != .bullet
+        primaryBullet.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .bullet
 
         weeklyRing.percent = weeklyRemainingPercent
         weeklyRing.title = t(.weeklyLeft)
@@ -1746,7 +1974,7 @@ final class DashboardView: NSView {
         weeklyRing.dataUpdatedTooltip = quotaDataUpdatedTooltip
         weeklyRing.resetTooltip = weekly?.resetsAt.map { relative($0) }
         weeklyRing.remainingComparison = weeklyComparison
-        weeklyRing.isHidden = showsComparisonTable || state.selectedQuota == .api || quotaStyle != .rings
+        weeklyRing.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .rings
 
         weeklyBullet.actualRemainingPercent = weeklyRemainingPercent
         weeklyBullet.title = t(.weeklyLeft)
@@ -1756,7 +1984,7 @@ final class DashboardView: NSView {
         weeklyBullet.dataUpdatedTooltip = quotaDataUpdatedTooltip
         weeklyBullet.resetTooltip = weekly?.resetsAt.map { relative($0) }
         weeklyBullet.remainingComparison = weeklyComparison
-        weeklyBullet.isHidden = showsComparisonTable || state.selectedQuota == .api || quotaStyle != .bullet
+        weeklyBullet.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .bullet
 
         let fableWindow = fableLimit?.secondary
         let showsFableAsThirdRing = state.selectedQuota == .claude
@@ -1801,14 +2029,17 @@ final class DashboardView: NSView {
             cacheBullet.resetTooltip = nil
             cacheBullet.remainingComparison = nil
         }
-        cacheRing.isHidden = showsComparisonTable || state.selectedQuota == .api || quotaStyle == .bullet
-        cacheBullet.isHidden = showsComparisonTable || state.selectedQuota == .api || quotaStyle != .bullet
+        cacheRing.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle == .bullet
+        cacheBullet.isHidden = showsComparisonTable || usesLocalMetricsCard || quotaStyle != .bullet
+        }
 
         dayChart.selectedWindow = state.selectedWindow
         dayChart.days = report.byDay
         dayChart.hours = report.byHour
         dayChart.codexDays = showsComparisonTable ? (state.codexReport?.byDay ?? []) : []
         dayChart.codexHours = showsComparisonTable ? (state.codexReport?.byHour ?? []) : []
+        dayChart.geminiDays = showsComparisonTable ? (state.geminiReport?.byDay ?? []) : []
+        dayChart.geminiHours = showsComparisonTable ? (state.geminiReport?.byHour ?? []) : []
         dayChart.claudeDays = showsComparisonTable ? (state.claudeReport?.byDay ?? []) : []
         dayChart.claudeHours = showsComparisonTable ? (state.claudeReport?.byHour ?? []) : []
         dayChart.apiDays = showsComparisonTable ? (state.apiReport?.byDay ?? []) : []
@@ -1826,7 +2057,7 @@ final class DashboardView: NSView {
         dayChart.apiEstimate = apiEstimate
         dayChart.isHidden = false
         serviceStatusView.snapshot = state.serviceStatus
-        serviceStatusView.isHidden = showsComparisonTable || state.selectedQuota == .claude || state.selectedQuota == .api
+        serviceStatusView.isHidden = showsComparisonTable || state.selectedQuota == .claude || state.selectedQuota == .gemini || state.selectedQuota == .api
         sessionsLabel.stringValue = "\(t(.sessions)) \(report.sessions)   \(t(.turns)) \(report.turns)   \(t(.events)) \(report.events)"
         var costParts: [String] = []
         if apiEstimate.hasPricedUsage {
@@ -1976,7 +2207,8 @@ final class DashboardView: NSView {
         platformQuotaView.frame = .zero
         let ringY = content.minY + 132
         let ringW = (content.width - 24) / 3
-        if state.selectedQuota == .api {
+        let usesLocalMetricsCard = state.selectedQuota == .api
+        if usesLocalMetricsCard {
             primaryRing.frame = .zero
             weeklyRing.frame = .zero
             primaryBullet.frame = .zero
@@ -2004,9 +2236,9 @@ final class DashboardView: NSView {
             cacheBullet.frame = .zero
         }
 
-        let statsY = state.selectedQuota == .api ? apiUsageMetrics.frame.maxY + 16 : ringY + 154
+        let statsY = usesLocalMetricsCard ? apiUsageMetrics.frame.maxY + 16 : ringY + 154
         buttonsStack.frame = NSRect(x: content.minX, y: content.maxY - 36, width: content.width, height: 28)
-        let showsStatus = state.selectedQuota != .claude
+        let showsStatus = state.selectedQuota != .claude && state.selectedQuota != .gemini && state.selectedQuota != .api
         let chipGap: CGFloat = 10
         let maxChipWidth = min(136, max(108, content.width * 0.36))
         let chipWidth = showsStatus ? serviceStatusView.preferredWidth(maxWidth: maxChipWidth) : 0
@@ -2199,6 +2431,19 @@ final class DashboardView: NSView {
         target == .claude ? t(.claudeStatuslineRequired) : "\(t(.reset)) --"
     }
 
+    private func shortenedGeminiModelLabel(_ value: String) -> String {
+        var name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("google/") {
+            name = String(name.dropFirst("google/".count))
+        }
+        for suffix in ["-tiered-xhigh", "-tiered-high", "-tiered-medium", "-tiered-low", "-xhigh", "-high", "-medium", "-low"] where name.hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count))
+            break
+        }
+        if name.count <= 16 { return name }
+        return String(name.prefix(15)) + "…"
+    }
+
     private func shortenedLimitName(_ value: String) -> String {
         if value.count <= 31 {
             return value
@@ -2236,7 +2481,7 @@ final class DashboardView: NSView {
     }
 
     private var quotaSelectorWidth: CGFloat {
-        min(216, max(72, CGFloat(quotaOptions.count) * 54))
+        min(248, max(72, CGFloat(quotaOptions.count) * 54))
     }
 
     private func configureQuotaSegment() {

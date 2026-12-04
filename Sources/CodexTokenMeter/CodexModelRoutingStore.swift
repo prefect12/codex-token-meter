@@ -527,16 +527,37 @@ final class CodexModelRoutingStore {
 
     private static let gpt6FallbackModels = [
         CodexModelOption(
+            slug: "gpt-6.2-sol",
+            displayName: "GPT-6.2-Sol",
+            description: "Latest workhorse model for coding, writing, and everyday work.",
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: fallbackReasoningEfforts
+        ),
+        CodexModelOption(
+            slug: "gpt-6.2-astra",
+            displayName: "GPT-6.2-Astra",
+            description: "Our most capable model for complex, demanding work.",
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: fallbackReasoningEfforts
+        ),
+        CodexModelOption(
+            slug: "gpt-6.1-terra",
+            displayName: "GPT-6.1 Terra",
+            description: "Fast, efficient model for writing, visual understanding, and computer use.",
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: fallbackReasoningEfforts
+        ),
+        CodexModelOption(
             slug: "gpt-6-astra",
             displayName: "GPT-6-Astra",
-            description: "Our most capable model for complex, demanding work.",
+            description: "Previous-generation flagship model for complex, demanding work.",
             defaultReasoningEffort: "medium",
             supportedReasoningEfforts: fallbackReasoningEfforts
         ),
         CodexModelOption(
             slug: "gpt-6.1-sol",
             displayName: "GPT-6.1-Sol",
-            description: "Latest workhorse model for coding and everyday work.",
+            description: "Previous workhorse model for coding and everyday work.",
             defaultReasoningEffort: "medium",
             supportedReasoningEfforts: fallbackReasoningEfforts
         ),

@@ -117,6 +117,8 @@ extension UsageDetailsView {
                 switch source {
                 case .codex:
                     return snapshot.codexRepoInsightReports[selectedInsightWindowDays] ?? snapshot.codexRepoInsights
+                case .gemini:
+                    return snapshot.geminiRepoInsightReports[selectedInsightWindowDays] ?? snapshot.geminiRepoInsights
                 case .claude:
                     return snapshot.claudeRepoInsightReports[selectedInsightWindowDays] ?? snapshot.claudeRepoInsights
                 case .api:
@@ -128,6 +130,8 @@ extension UsageDetailsView {
             return mergedRepoInsightsReport(reports, windowDays: selectedInsightWindowDays)
         case .codex:
             return snapshot.codexRepoInsightReports[selectedInsightWindowDays] ?? snapshot.codexRepoInsights
+        case .gemini:
+            return snapshot.geminiRepoInsightReports[selectedInsightWindowDays] ?? snapshot.geminiRepoInsights
         case .claude:
             return snapshot.claudeRepoInsightReports[selectedInsightWindowDays] ?? snapshot.claudeRepoInsights
         case .api:

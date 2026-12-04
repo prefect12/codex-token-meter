@@ -50,17 +50,147 @@ final class OpenRouterPricingCatalog {
         loadCache()
     }
 
+    private static let cacheVersion = 2
+
     func rate(for modelName: String) -> APIModelRate? {
         let key = Self.normalizedKey(modelName)
+        guard !key.isEmpty else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        if let exact = rates[key] {
-            return exact
+        for candidate in Self.lookupCandidates(for: key) {
+            if let exact = rates[candidate] {
+                return exact
+            }
+            if candidate.hasSuffix("-latest"),
+               let base = rates[String(candidate.dropLast("-latest".count))] {
+                return base
+            }
+            if let latest = rates["\(candidate)-latest"] {
+                return latest
+            }
         }
-        if key.hasSuffix("-latest") {
-            return rates[String(key.dropLast("-latest".count))]
+        if !key.contains("/") {
+            let suffixes = Self.unprefixedFallbackKeys(for: key).map { "/\($0)" }
+            for suffix in suffixes {
+                let matches = rates.filter { entryKey, _ in
+                    !entryKey.contains(":") && entryKey.hasSuffix(suffix)
+                }
+                if matches.count == 1, let match = matches.first?.value {
+                    return match
+                }
+            }
         }
-        return rates["\(key)-latest"]
+        return nil
+    }
+
+    private static func lookupCandidates(for key: String) -> [String] {
+        var candidates: [String] = []
+        func appendUnique(_ value: String) {
+            guard !value.isEmpty, !candidates.contains(value) else { return }
+            candidates.append(value)
+        }
+
+        appendUnique(key)
+        if key.contains("/") {
+            let parts = key.split(separator: "/", maxSplits: 1)
+            if parts.count == 2 {
+                let provider = String(parts[0])
+                let model = String(parts[1])
+                if provider == "google" && model.hasPrefix("gemini") {
+                    let stripped = stripGeminiReasoningSuffix(model)
+                    if stripped != model {
+                        appendUnique("google/\(stripped)")
+                    }
+                } else if provider == "openai" {
+                    let stripped = stripOpenAIVariantSuffix(model)
+                    if stripped != model {
+                        appendUnique("openai/\(stripped)")
+                    }
+                } else if provider == "anthropic" {
+                    for variant in claudeVersionVariants(model) {
+                        appendUnique("anthropic/\(variant)")
+                    }
+                }
+            }
+            return candidates
+        }
+
+        if key.hasPrefix("gemini") {
+            let stripped = stripGeminiReasoningSuffix(key)
+            appendUnique("google/\(key)")
+            if stripped != key {
+                appendUnique(stripped)
+                appendUnique("google/\(stripped)")
+            }
+        } else if key.hasPrefix("gpt-") || key.hasPrefix("chatgpt-") || key.hasPrefix("codex")
+            || key.hasPrefix("o1") || key.hasPrefix("o3") || key.hasPrefix("o4") {
+            let stripped = stripOpenAIVariantSuffix(key)
+            appendUnique("openai/\(key)")
+            if stripped != key {
+                appendUnique(stripped)
+                appendUnique("openai/\(stripped)")
+            }
+        } else if key.hasPrefix("claude") {
+            for variant in claudeVersionVariants(key) {
+                appendUnique(variant)
+                appendUnique("anthropic/\(variant)")
+            }
+        } else if key.hasPrefix("deepseek") {
+            appendUnique("deepseek/\(key)")
+        } else if key.hasPrefix("mimo") {
+            appendUnique("xiaomi/\(key)")
+        } else if key.hasPrefix("qwen") {
+            appendUnique("qwen/\(key)")
+        } else if key.hasPrefix("grok") {
+            appendUnique("x-ai/\(key)")
+        } else if key.hasPrefix("llama") {
+            appendUnique("meta-llama/\(key)")
+        } else if key.hasPrefix("mistral") || key.hasPrefix("codestral") || key.hasPrefix("voxtral") {
+            appendUnique("mistralai/\(key)")
+        }
+        return candidates
+    }
+
+    private static func unprefixedFallbackKeys(for key: String) -> [String] {
+        var keys = [key]
+        let strippedGemini = stripGeminiReasoningSuffix(key)
+        if strippedGemini != key { keys.append(strippedGemini) }
+        let strippedOpenAI = stripOpenAIVariantSuffix(key)
+        if strippedOpenAI != key { keys.append(strippedOpenAI) }
+        return keys
+    }
+
+    private static func stripOpenAIVariantSuffix(_ model: String) -> String {
+        if model.hasSuffix("-wm") {
+            return String(model.dropLast("-wm".count))
+        }
+        return model
+    }
+
+    private static func claudeVersionVariants(_ model: String) -> [String] {
+        var variants = [model]
+        let dashed = model.replacingOccurrences(of: #"(\d)\.(\d)"#, with: "$1-$2", options: .regularExpression)
+        if dashed != model { variants.append(dashed) }
+        let dotted = model.replacingOccurrences(of: #"(claude-[a-z]+-\d+)-(\d+)"#, with: "$1.$2", options: .regularExpression)
+        if dotted != model && !variants.contains(dotted) { variants.append(dotted) }
+        return variants
+    }
+
+    private static func stripGeminiReasoningSuffix(_ model: String) -> String {
+        let suffixes = [
+            "-tiered-xhigh",
+            "-tiered-high",
+            "-tiered-medium",
+            "-tiered-low",
+            "-xhigh",
+            "-high",
+            "-medium",
+            "-low",
+        ]
+        for suffix in suffixes where model.hasSuffix(suffix) {
+            return String(model.dropLast(suffix.count))
+        }
+        return model
     }
 
     func status() -> OpenRouterPricingCatalogStatus {
@@ -94,7 +224,7 @@ final class OpenRouterPricingCatalog {
                 self.fetchedAt = now
                 self.refreshInFlight = false
                 self.lock.unlock()
-                self.saveCache(CacheFile(version: 1, fetchedAt: now, modelCount: parsed.modelCount, rates: parsed.rates))
+                self.saveCache(CacheFile(version: Self.cacheVersion, fetchedAt: now, modelCount: parsed.modelCount, rates: parsed.rates))
             } else {
                 self.lock.lock()
                 self.refreshInFlight = false
@@ -110,6 +240,7 @@ final class OpenRouterPricingCatalog {
             return nil
         }
         var result: [String: APIModelRate] = [:]
+        var canonicalOwnedByBase = Set<String>()
         for model in models {
             guard let id = model["id"] as? String,
                   let pricing = model["pricing"] as? [String: Any],
@@ -125,18 +256,29 @@ final class OpenRouterPricingCatalog {
                 outputPerMillionUSD: completion * 1_000_000,
                 cacheCreationInputPerMillionUSD: cacheWrite.map { $0 * 1_000_000 }
             )
-            var aliases = [id]
-            if let canonical = model["canonical_slug"] as? String {
-                aliases.append(canonical)
+            let normalizedID = normalizedKey(id)
+            let isVariantID = normalizedID.contains(":")
+            result[normalizedID] = rate
+            if normalizedID.hasSuffix("-latest") {
+                result[String(normalizedID.dropLast("-latest".count))] = rate
             }
-            for alias in aliases {
-                let key = normalizedKey(alias)
-                result[key] = rate
-                if key.hasSuffix("-latest") {
-                    result[String(key.dropLast("-latest".count))] = rate
+            // Variant models (e.g. `:batch`, `:free`, `:extended`) often share the
+            // base model's `canonical_slug`; never let discounted/variant entries
+            // overwrite standard pricing for the canonical slug.
+            if !isVariantID, let canonical = model["canonical_slug"] as? String {
+                let canonicalKey = normalizedKey(canonical)
+                if !canonicalKey.isEmpty && !canonicalKey.contains(":") {
+                    result[canonicalKey] = rate
+                    canonicalOwnedByBase.insert(canonicalKey)
+                    if canonicalKey.hasSuffix("-latest") {
+                        let baseKey = String(canonicalKey.dropLast("-latest".count))
+                        result[baseKey] = rate
+                        canonicalOwnedByBase.insert(baseKey)
+                    }
                 }
             }
         }
+        _ = canonicalOwnedByBase
         return (result, models.count)
     }
 
@@ -158,7 +300,7 @@ final class OpenRouterPricingCatalog {
     private func loadCache() {
         guard let data = try? Data(contentsOf: cacheURL),
               let cache = try? JSONDecoder().decode(CacheFile.self, from: data),
-              cache.version == 1 else {
+              cache.version == Self.cacheVersion else {
             return
         }
         rates = cache.rates
@@ -845,7 +987,9 @@ func profileBackedReport(
     accountUsage: AccountUsageSnapshot?,
     localReport: TokenReport?,
     localCodexReport: TokenReport?,
-    localClaudeReport: TokenReport?
+    localGeminiReport: TokenReport? = nil,
+    localClaudeReport: TokenReport?,
+    localAPIReport: TokenReport? = nil
 ) -> TokenReport? {
     guard quota.usesCodexProfileAPI,
           let accountUsage,
@@ -859,8 +1003,9 @@ func profileBackedReport(
         return codexProfile
     }
 
-    if let localClaudeReport {
-        return mergedTokenReport([codexProfile, localClaudeReport])
+    let nonCodexReports = [localGeminiReport, localClaudeReport, localAPIReport].compactMap { $0 }
+    if !nonCodexReports.isEmpty {
+        return mergedTokenReport([codexProfile] + nonCodexReports)
     }
 
     if let localReport, let localCodexReport {
@@ -876,6 +1021,7 @@ func profileBackedReport(
 struct DashboardState {
     var report = TokenReport()
     var codexReport: TokenReport?
+    var geminiReport: TokenReport?
     var claudeReport: TokenReport?
     var apiReport: TokenReport?
     var profileReport: TokenReport?

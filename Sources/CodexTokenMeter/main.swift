@@ -84,6 +84,19 @@ if CommandLine.arguments.contains("--claude-statusline") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--gemini-statusline") {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    do {
+        let store = GeminiStatuslineStore()
+        let snapshot = try store.capture(stdinData: data)
+        print(store.statuslineText(snapshot: snapshot))
+    } catch {
+        fputs("Failed to capture Gemini statusline: \(error)\n", stderr)
+        print("AI Token Meter")
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--print-version") {
     let info = Bundle.main.infoDictionary ?? [:]
     let bundleURL = Bundle.main.bundleURL
@@ -260,12 +273,13 @@ if CommandLine.arguments.contains("--refresh-openrouter-pricing") {
 
 if CommandLine.arguments.contains("--print") {
     let scanner = CodexTokenScanner(rootURLs: AppSettings.logFolderURLs)
+    let geminiScanner = GeminiTokenScanner(rootURLs: AppSettings.geminiLogFolderURLs)
     let claudeScanner = ClaudeTokenScanner(rootURLs: AppSettings.claudeLogFolderURLs)
     let requestedWindow = requestedWindow(from: CommandLine.arguments)
     let hours = requestedHours(from: CommandLine.arguments)
     let quota = requestedQuota(from: CommandLine.arguments) ?? .all
-    let report = requestedWindow.map { scanReport(window: $0, source: quota, codexScanner: scanner, claudeScanner: claudeScanner) }
-        ?? scanReport(hours: hours, source: quota, codexScanner: scanner, claudeScanner: claudeScanner)
+    let report = requestedWindow.map { scanReport(window: $0, source: quota, codexScanner: scanner, geminiScanner: geminiScanner, claudeScanner: claudeScanner) }
+        ?? scanReport(hours: hours, source: quota, codexScanner: scanner, geminiScanner: geminiScanner, claudeScanner: claudeScanner)
     let externalAPI = ExternalAPICostStore.read()
     let apiEstimate = APICostEstimator.estimate(report: report)
     let externalAPIPayload: [String: Any] = [
@@ -282,7 +296,7 @@ if CommandLine.arguments.contains("--print") {
         "quota": quota.rawValue,
         "model_limit_id": AppSettings.modelLimitID,
         "model_limit_name": AppSettings.modelLimitName,
-        "log_roots": scanner.rootPaths + claudeScanner.rootPaths,
+        "log_roots": scanner.rootPaths + geminiScanner.rootPaths + claudeScanner.rootPaths,
         "sessions": report.sessions,
         "events": report.events,
         "turns": report.turns,

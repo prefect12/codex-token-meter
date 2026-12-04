@@ -58,14 +58,41 @@ struct APIUsageTests {
 
     private static func testOpenRouterPricingCatalog() throws {
         let fixture = """
-        {"data":[{"id":"anthropic/claude-test","canonical_slug":"anthropic/claude-test-20260806","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003","input_cache_write":"0.00000375"}}]}
+        {"data":[
+          {"id":"anthropic/claude-test","canonical_slug":"anthropic/claude-test-20260806","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003","input_cache_write":"0.00000375"}},
+          {"id":"openai/gpt-6.2-sol","canonical_slug":"openai/gpt-6.2-sol-20261117","pricing":{"prompt":"0.000002","completion":"0.000010","input_cache_read":"0.0000001","input_cache_write":"0.0000025"}},
+          {"id":"openai/gpt-6.2-sol:batch","canonical_slug":"openai/gpt-6.2-sol-20261117","pricing":{"prompt":"0.000001","completion":"0.000005","input_cache_read":"0.00000005","input_cache_write":"0.00000125"}},
+          {"id":"google/gemini-4-neon","canonical_slug":"google/gemini-4-neon-20261118","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.00000015"}},
+          {"id":"google/gemini-4-neon:batch","canonical_slug":"google/gemini-4-neon-20261118","pricing":{"prompt":"0.0000015","completion":"0.0000075","input_cache_read":"0.000000075"}}
+        ]}
         """
         guard let parsed = OpenRouterPricingCatalog.parseCatalog(Data(fixture.utf8)),
-              let rate = parsed.rates["anthropic/claude-test"] else {
+              let rate = parsed.rates["anthropic/claude-test"],
+              let datedSol = parsed.rates["openai/gpt-6.2-sol-20261117"],
+              let datedNeon = parsed.rates["google/gemini-4-neon-20261118"] else {
             throw TestFailure(message: "OpenRouter fixture should parse")
         }
-        try require(parsed.modelCount == 1, "catalog should retain the provider model count")
+        try require(parsed.modelCount == 5, "catalog should retain the provider model count")
         try require(rate == APIModelRate(inputPerMillionUSD: 3, cachedInputPerMillionUSD: 0.3, outputPerMillionUSD: 15, cacheCreationInputPerMillionUSD: 3.75), "per-token OpenRouter prices should convert to per-million rates")
+        try require(abs(datedSol.inputPerMillionUSD - 2) < 0.000_000_1, ":batch variant must not overwrite canonical_slug standard pricing for OpenAI")
+        try require(abs(datedNeon.inputPerMillionUSD - 3) < 0.000_000_1, ":batch variant must not overwrite canonical_slug standard pricing for Gemini")
+
+        let cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent("or-catalog-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
+        let cacheURL = cacheRoot.appendingPathComponent("openrouter-model-pricing.json")
+        struct TestCacheFile: Codable {
+            let version: Int
+            let fetchedAt: Date
+            let modelCount: Int
+            let rates: [String: APIModelRate]
+        }
+        let payload = try JSONEncoder().encode(TestCacheFile(version: 2, fetchedAt: Date(), modelCount: parsed.modelCount, rates: parsed.rates))
+        try payload.write(to: cacheURL, options: .atomic)
+        let catalog = OpenRouterPricingCatalog(cacheURL: cacheURL, endpointURL: URL(string: "https://example.com")!)
+        try require(catalog.rate(for: "gpt-6.2-sol")?.inputPerMillionUSD == 2, "bare OpenAI model name should match openai/ prefix in OpenRouter")
+        try require(catalog.rate(for: "gemini-4-neon-high")?.inputPerMillionUSD == 3, "Gemini reasoning-suffixed model should match google/ prefix in OpenRouter")
+        try require(catalog.rate(for: "claude-test")?.inputPerMillionUSD == 3, "bare Claude model name should match anthropic/ prefix in OpenRouter")
     }
 
     private static func testCompressedRolloutAccounting() throws {
@@ -159,8 +186,8 @@ struct APIUsageTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let store = CodexModelRoutingStore(codexHomeURL: root)
         try require(
-            Array(store.loadModels().prefix(3).map(\.slug)) == ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"],
-            "Offline model list should offer the GPT-6 family"
+            Array(store.loadModels().prefix(6).map(\.slug)) == ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"],
+            "Offline model list should offer the GPT-6.2 and GPT-6 family"
         )
 
         let staleFixture = """
@@ -169,19 +196,19 @@ struct APIUsageTests {
         try Data(staleFixture.utf8).write(to: root.appendingPathComponent("models_cache.json"))
         let staleModels = store.loadModels()
         try require(
-            staleModels.map(\.slug) == ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-sol"],
+            staleModels.map(\.slug) == ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-sol"],
             "A stale non-empty Codex catalog should still offer each GPT-6 model once"
         )
-        try require(staleModels[3].supportedReasoningEfforts == ["medium"], "Cached metadata should remain authoritative for cached models")
+        try require(staleModels[6].supportedReasoningEfforts == ["medium"], "Cached metadata should remain authoritative for cached models")
 
         let fixture = """
         {"models":[{"slug":"gpt-6-astra","display_name":"GPT-6-Astra","visibility":"list","supported_reasoning_levels":[{"effort":"high","description":"High"},{"effort":"ultra","description":"Ultra"}]}]}
         """
         try Data(fixture.utf8).write(to: root.appendingPathComponent("models_cache.json"))
         let liveModels = store.loadModels()
-        try require(liveModels.map(\.slug) == ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"], "Missing GPT-6 entries should be added without duplicating Astra")
-        try require(liveModels.first?.supportedReasoningEfforts == ["high", "ultra"], "Live Codex catalog must remain authoritative")
-        for model in ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"] {
+        try require(liveModels.map(\.slug) == ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"], "Missing GPT-6 entries should be added without duplicating Astra")
+        try require(liveModels.first(where: { $0.slug == "gpt-6-astra" })?.supportedReasoningEfforts == ["high", "ultra"], "Live Codex catalog must remain authoritative")
+        for model in ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"] {
             try require(APICostEstimator.estimate(usage: usage, modelName: model).coveragePercent == 100, "GPT-6 model should use its published API rate: \(model)")
         }
         try store.writeGlobal(CodexConfigSelection(model: "gpt-6.1-sol", reasoningEffort: "high"))
@@ -195,6 +222,9 @@ struct APIUsageTests {
 
     private static func testGPT6Prices() throws {
         let expected: [(String, Double)] = [
+            ("gpt-6.2-astra", 58.4),
+            ("gpt-6.2-sol", 14.6),
+            ("gpt-6.1-terra", 7.3),
             ("gpt-6-astra", 73.5),
             ("gpt-6.1-sol", 14.6),
             ("gpt-6-sol", 14.7),
@@ -210,6 +240,8 @@ struct APIUsageTests {
                 try require(abs(estimated - usd) < 0.000_000_1, "\(alias) should use official Standard short-context rates")
             }
         }
+        try require(BuiltInAPIModelRates.rate(for: "gemini-4-neon-high")?.inputPerMillionUSD == 3, "Gemini 4 Neon fallback should be present")
+        try require(BuiltInAPIModelRates.rate(for: "anthropic/claude-opus-5.5")?.inputPerMillionUSD == 4, "Dot-formatted Claude Opus 5.5 should match built-in rate")
     }
 
     private static func requireRate(_ model: String) throws -> APIModelRate {

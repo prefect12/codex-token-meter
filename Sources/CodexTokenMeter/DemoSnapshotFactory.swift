@@ -20,6 +20,11 @@ enum DemoSnapshotFactory {
         DemoModel(name: "gpt-5.6-sol", weight: 22),
     ]
 
+    private static let geminiModels = [
+        DemoModel(name: "gemini-4-neon-high", weight: 22),
+        DemoModel(name: "gemini-4-argon-high", weight: 12),
+    ]
+
     private static let claudeModels = [
         DemoModel(name: "claude-sonnet-4-5", weight: 18),
         DemoModel(name: "claude-opus-4-1", weight: 12),
@@ -38,19 +43,22 @@ enum DemoSnapshotFactory {
         case .month: days = 30
         }
         let codex = report(models: codexModels, days: days, hours: window == .day ? 24 : 0, scale: 1_000)
+        let gemini = report(models: geminiModels, days: days, hours: window == .day ? 24 : 0, scale: 760)
         let claude = report(models: claudeModels, days: days, hours: window == .day ? 24 : 0, scale: 820)
         let api = report(models: apiModels, days: days, hours: window == .day ? 24 : 0, scale: 430)
-        let all = mergedTokenReport([codex, claude, api])
+        let all = mergedTokenReport([codex, gemini, claude, api])
         let selected: TokenReport
         switch quota {
         case .all: selected = all
         case .codex: selected = codex
+        case .gemini: selected = gemini
         case .claude: selected = claude
         case .api: selected = api
         }
         return DashboardState(
             report: selected,
             codexReport: codex,
+            geminiReport: gemini,
             claudeReport: claude,
             apiReport: api,
             profileReport: nil,
@@ -70,13 +78,15 @@ enum DemoSnapshotFactory {
 
     static func detailsSnapshot(source: QuotaViewOption) -> DetailsSnapshot {
         let codex = report(models: codexModels, days: 90, hours: 0, scale: 1_000)
+        let gemini = report(models: geminiModels, days: 90, hours: 0, scale: 760)
         let claude = report(models: claudeModels, days: 90, hours: 0, scale: 820)
         let api = report(models: apiModels, days: 90, hours: 0, scale: 430)
-        let all = mergedTokenReport([codex, claude, api])
+        let all = mergedTokenReport([codex, gemini, claude, api])
         let recentCodex = report(models: codexModels, days: 2, hours: 48, scale: 1_000)
+        let recentGemini = report(models: geminiModels, days: 2, hours: 48, scale: 760)
         let recentClaude = report(models: claudeModels, days: 2, hours: 48, scale: 820)
         let recentAPI = report(models: apiModels, days: 2, hours: 48, scale: 430)
-        let recentAll = mergedTokenReport([recentCodex, recentClaude, recentAPI])
+        let recentAll = mergedTokenReport([recentCodex, recentGemini, recentClaude, recentAPI])
         let reasoning = reasoningReport()
         let repoReports = Dictionary(uniqueKeysWithValues: [7, 30, 90].map { days in
             (days, RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days, reasoning: reasoning))
@@ -89,6 +99,7 @@ enum DemoSnapshotFactory {
         let costReference: TokenReport
         switch source {
         case .codex: costReference = codex
+        case .gemini: costReference = gemini
         case .claude: costReference = claude
         case .api: costReference = api
         case .all: costReference = all
@@ -96,14 +107,17 @@ enum DemoSnapshotFactory {
         return DetailsSnapshot(
             all: all,
             codex: codex,
+            gemini: gemini,
             claude: claude,
             api: api,
             recentAll: recentAll,
             recentCodex: recentCodex,
+            recentGemini: recentGemini,
             recentClaude: recentClaude,
             recentAPI: recentAPI,
             modelAll: all,
             modelCodex: codex,
+            modelGemini: gemini,
             modelClaude: claude,
             modelAPI: api,
             repoInsights: repo,

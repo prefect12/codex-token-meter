@@ -23,17 +23,19 @@ struct ContributionMonthGridLayout {
 
 extension UsageDetailsView {
     func drawAboutPage(content: NSRect) {
-        let rect = NSRect(x: content.minX, y: content.minY + 78, width: content.width, height: 208)
-        drawPanel(rect)
-        drawText(t(.definitions), rect: NSRect(x: rect.minX + 16, y: rect.minY + 16, width: rect.width - 32, height: 22), font: .systemFont(ofSize: 16, weight: .bold), color: .white)
         let rows = [
             (t(.all), t(.allDescription)),
             (t(.codex), t(.codexDescription)),
+            (t(.gemini), t(.geminiDescription)),
             (t(.claude), t(.claudeDescription)),
+            ("API", t(.apiDescription)),
             (t(.cacheHit), t(.cacheHitDescription))
         ]
+        let rect = NSRect(x: content.minX, y: content.minY + 78, width: content.width, height: 52 + CGFloat(rows.count) * 34 + 14)
+        drawPanel(rect)
+        drawText(t(.definitions), rect: NSRect(x: rect.minX + 16, y: rect.minY + 16, width: rect.width - 32, height: 22), font: .systemFont(ofSize: 16, weight: .bold), color: .white)
         for (index, row) in rows.enumerated() {
-            let y = rect.minY + 52 + CGFloat(index) * 38
+            let y = rect.minY + 52 + CGFloat(index) * 34
             drawText(row.0, rect: NSRect(x: rect.minX + 16, y: y, width: 92, height: 20), font: .systemFont(ofSize: 13, weight: .semibold), color: .white)
             drawText(row.1, rect: NSRect(x: rect.minX + 116, y: y, width: rect.width - 132, height: 20), font: .systemFont(ofSize: 12, weight: .medium), color: NSColor.white.withAlphaComponent(0.56))
         }

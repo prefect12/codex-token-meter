@@ -63,9 +63,21 @@ final class WeeklyQuotaHoverOverlayView: NSView {
 }
 
 extension UsageDetailsView {
+    var overviewQuotaSources: [QuotaViewOption] {
+        if selectedDetailsSource == .all {
+            return QuotaViewOption.visiblePlatformCases.filter { $0 == .codex || $0 == .gemini || $0 == .claude }
+        }
+        return [selectedDetailsSource].filter { $0 == .codex || $0 == .gemini || $0 == .claude }
+    }
+
+    func overviewCardsHeight() -> CGFloat {
+        let count = overviewQuotaSources.count
+        return count >= 3 ? CGFloat(count) * 88 : 176
+    }
+
     func drawOverview(snapshot: DetailsSnapshot, content: NSRect) {
         let cardsY = content.minY + 78
-        let cardsHeight: CGFloat = 176
+        let cardsHeight = overviewCardsHeight()
         let resetY = cardsY + cardsHeight + 16
         let resetPanelsHeight = overviewResetPanelsHeight(snapshot: snapshot)
         let quotaY = resetY + (resetPanelsHeight > 0 ? resetPanelsHeight + 16 : 0)
@@ -110,46 +122,50 @@ extension UsageDetailsView {
 
     func overviewResetPanelsHeight(snapshot: DetailsSnapshot?, width: CGFloat? = nil) -> CGFloat {
         let contentWidth = (width ?? bounds.width) - detailsSidebarWidth - 56
-        let codexWidth = selectedDetailsSource == .all ? (contentWidth - 12) * 0.65 : contentWidth
-        let codex = resetPanelHeight(count: snapshot?.resetCredits?.availableCount ?? 0,
-                                     columns: resetColumns(width: codexWidth))
-        let claude = resetPanelHeight(count: claudeResetCredits?.availableCount ?? 0,
-                                     columns: selectedDetailsSource == .all ? 1 : resetColumns(width: contentWidth))
-        switch selectedDetailsSource {
-        case .all: return max(codex, claude)
-        case .codex: return codex
-        case .claude: return claude
-        case .api: return 0
-        }
+        let visible = QuotaViewOption.visiblePlatformCases
+        let showsCodex = (selectedDetailsSource == .all && visible.contains(.codex)) || selectedDetailsSource == .codex
+        let showsClaude = (selectedDetailsSource == .all && visible.contains(.claude)) || selectedDetailsSource == .claude
+        let bothVisible = showsCodex && showsClaude
+        let codexWidth = bothVisible ? (contentWidth - 12) * 0.65 : contentWidth
+        let codex = showsCodex
+            ? resetPanelHeight(count: snapshot?.resetCredits?.availableCount ?? 0, columns: resetColumns(width: codexWidth))
+            : 0
+        let claude = showsClaude
+            ? resetPanelHeight(count: claudeResetCredits?.availableCount ?? 0, columns: bothVisible ? 1 : resetColumns(width: contentWidth))
+            : 0
+        return max(codex, claude)
     }
 
     func overviewResetCreditRect(snapshot: DetailsSnapshot, content: NSRect) -> NSRect? {
-        guard selectedSection == .overview, selectedDetailsSource != .api else { return nil }
-        return NSRect(x: content.minX, y: content.minY + 78 + 176 + 16,
+        guard selectedSection == .overview, overviewResetPanelsHeight(snapshot: snapshot, width: bounds.width) > 0 else { return nil }
+        return NSRect(x: content.minX, y: content.minY + 78 + overviewCardsHeight() + 16,
                       width: content.width, height: overviewResetPanelsHeight(snapshot: snapshot))
     }
 
     func drawOverviewResetRows(snapshot: DetailsSnapshot, content: NSRect, y: CGFloat) {
         let height = overviewResetPanelsHeight(snapshot: snapshot)
         guard height > 0 else { return }
-        let combined = selectedDetailsSource == .all
+        let visible = QuotaViewOption.visiblePlatformCases
+        let showsCodex = (selectedDetailsSource == .all && visible.contains(.codex)) || selectedDetailsSource == .codex
+        let showsClaude = (selectedDetailsSource == .all && visible.contains(.claude)) || selectedDetailsSource == .claude
+        let bothVisible = showsCodex && showsClaude
         let gap: CGFloat = 12
-        let codexWidth = combined ? (content.width - gap) * 0.65 : content.width
-        if combined || selectedDetailsSource == .codex {
+        let codexWidth = bothVisible ? (content.width - gap) * 0.65 : content.width
+        if showsCodex {
             let rect = NSRect(x: content.minX, y: y, width: codexWidth, height: height)
             drawResetCreditCountdownRow(resetCredits: snapshot.resetCredits, title: "\(t(.codex)) \(t(.resetCredits))", rect: rect, columns: resetColumns(width: rect.width))
         }
-        if combined || selectedDetailsSource == .claude {
-            let x = combined ? content.minX + codexWidth + gap : content.minX
+        if showsClaude {
+            let x = bothVisible ? content.minX + codexWidth + gap : content.minX
             let rect = NSRect(x: x, y: y, width: content.maxX - x, height: height)
-            drawResetCreditCountdownRow(resetCredits: claudeResetCredits, title: "Claude \(t(.resetCredits))", rect: rect, columns: combined ? 1 : resetColumns(width: rect.width))
+            drawResetCreditCountdownRow(resetCredits: claudeResetCredits, title: "Claude \(t(.resetCredits))", rect: rect, columns: bothVisible ? 1 : resetColumns(width: rect.width))
         }
     }
 
     func drawMetricCards(snapshot: DetailsSnapshot, content: NSRect) {
         let gap: CGFloat = 12
         let cardsY = content.minY + 78
-        let cardsHeight: CGFloat = 176
+        let cardsHeight = overviewCardsHeight()
         let quotaCardWidth = min(440, max(320, content.width * 0.40))
         let quotaRect = NSRect(x: content.minX, y: cardsY, width: quotaCardWidth, height: cardsHeight)
         drawWeeklyQuotaSummary(snapshot: snapshot, rect: quotaRect)
@@ -165,6 +181,7 @@ extension UsageDetailsView {
                 let sourceReport = sourceReport(for: snapshot, source: source)
                 switch source {
                 case .codex: return (t(.codex), compactDashboardTotal(sourceReport.usage.total), nil, .systemCyan)
+                case .gemini: return (t(.gemini), compactDashboardTotal(sourceReport.usage.total), nil, NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0))
                 case .claude: return (t(.claude), compactDashboardTotal(sourceReport.usage.total), nil, .systemOrange)
                 case .api: return ("API", compactDashboardTotal(sourceReport.usage.total), nil, accentTeal)
                 case .all: return (detailsSourceTitle(.all), compactDashboardTotal(report.usage.total), nil, .systemGreen)
@@ -181,6 +198,14 @@ extension UsageDetailsView {
                 (t(.codex), compactDashboardTotal(report.usage.total), nil, .systemCyan),
                 (t(.input), compactDashboardMetric(report.usage.input), nil, .systemGreen),
                 (t(.output), compactDashboardMetric(report.usage.output), nil, .systemOrange),
+                (t(.cache), String(format: "%.0f%%", report.usage.cachePercent), nil, .systemTeal),
+                (t(.apiEquivalent), apiMoney, nil, accentTeal)
+            ]
+        case .gemini:
+            cards = [
+                (t(.gemini), compactDashboardTotal(report.usage.total), nil, NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)),
+                (t(.input), compactDashboardMetric(report.usage.input), nil, .systemGreen),
+                (t(.output), compactDashboardMetric(report.usage.output), nil, .systemCyan),
                 (t(.cache), String(format: "%.0f%%", report.usage.cachePercent), nil, .systemTeal),
                 (t(.apiEquivalent), apiMoney, nil, accentTeal)
             ]
@@ -218,15 +243,39 @@ extension UsageDetailsView {
             drawPanel(rect)
             let valueFontSize: CGFloat = cardW < 136 ? 17 : (cardW < 176 ? 20 : 22)
             let titleFontSize: CGFloat = cardW < 136 ? 10.5 : 11.5
-            drawText(card.title, rect: NSRect(x: rect.minX + 14, y: rect.minY + 12, width: rect.width - 28, height: 18), font: .systemFont(ofSize: titleFontSize, weight: .semibold), color: NSColor.white.withAlphaComponent(0.52))
-            let valueY = card.subtitle == nil ? rect.minY + 34 : rect.minY + 31
+            let verticalCenterOffset = max(0, (rowHeight - 82) / 2)
+            drawTruncatedText(card.title, rect: NSRect(x: rect.minX + 14, y: rect.minY + 12 + verticalCenterOffset, width: rect.width - 28, height: 18), font: .systemFont(ofSize: titleFontSize, weight: .semibold), color: NSColor.white.withAlphaComponent(0.52))
+            let valueY = (card.subtitle == nil ? rect.minY + 34 : rect.minY + 31) + verticalCenterOffset
             let valueRect = NSRect(x: rect.minX + 14, y: valueY, width: rect.width - 28, height: 28)
             let valueFont = metricCardValueFont(text: card.value, maxWidth: valueRect.width, preferredSize: valueFontSize)
-            drawText(card.value, rect: valueRect, font: valueFont, color: card.color)
+            drawTruncatedText(card.value, rect: valueRect, font: valueFont, color: card.color)
             if let subtitle = card.subtitle {
-                drawText(subtitle, rect: NSRect(x: rect.minX + 14, y: rect.minY + 60, width: rect.width - 28, height: 15), font: .systemFont(ofSize: 10, weight: .semibold), color: NSColor.white.withAlphaComponent(0.46))
+                drawTruncatedText(subtitle, rect: NSRect(x: rect.minX + 14, y: rect.minY + 60 + verticalCenterOffset, width: rect.width - 28, height: 15), font: .systemFont(ofSize: 10, weight: .semibold), color: NSColor.white.withAlphaComponent(0.46))
             }
         }
+    }
+
+    func overviewQuotaColor(for source: QuotaViewOption) -> NSColor {
+        switch source {
+        case .codex:
+            return accentBlue
+        case .gemini:
+            return NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
+        case .claude:
+            return accentAmber
+        case .api, .all:
+            return accentTeal
+        }
+    }
+
+    func overviewQuotaWindow(for limit: LiveRateLimit?, source: QuotaViewOption) -> (window: RateWindow?, isFiveHourFallback: Bool) {
+        if let secondary = limit?.secondary {
+            return (secondary, false)
+        }
+        if source == .gemini, let primary = limit?.primary {
+            return (primary, true)
+        }
+        return (nil, false)
     }
 
     func drawWeeklyQuotaSummary(snapshot: DetailsSnapshot, rect: NSRect) {
@@ -240,24 +289,20 @@ extension UsageDetailsView {
             drawText("\(t(.externalAPICost))  \(cost)", rect: NSRect(x: rect.minX + 14, y: rect.minY + 108, width: rect.width - 28, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: NSColor.white.withAlphaComponent(0.58))
             return
         }
-        let quotaSources: [QuotaViewOption]
-        if selectedDetailsSource == .all {
-            quotaSources = QuotaViewOption.visiblePlatformCases.filter { $0 == .codex || $0 == .claude }
-        } else {
-            quotaSources = [selectedDetailsSource].filter { $0 == .codex || $0 == .claude }
-        }
+        let quotaSources = overviewQuotaSources
         let rowHeight = rect.height / CGFloat(max(1, quotaSources.count))
         for (index, source) in quotaSources.enumerated() {
             if index > 0 {
                 NSColor.white.withAlphaComponent(0.08).setFill()
                 NSRect(x: rect.minX + 14, y: rect.minY + CGFloat(index) * rowHeight, width: rect.width - 28, height: 1).fill()
             }
-            let window = snapshot.liveLimits.first(where: { $0.id == source.liveLimitID })?.secondary
+            let limit = snapshot.liveLimits.first(where: { $0.id == source.liveLimitID })
+            let resolved = overviewQuotaWindow(for: limit, source: source)
             drawWeeklyQuotaRow(
                 source: source,
-                title: weeklyQuotaTitle(source: source),
-                window: window,
-                color: source == .codex ? accentBlue : accentAmber,
+                title: weeklyQuotaTitle(source: source, isFiveHour: resolved.isFiveHourFallback),
+                window: resolved.window,
+                color: overviewQuotaColor(for: source),
                 rect: NSRect(x: rect.minX, y: rect.minY + CGFloat(index) * rowHeight, width: rect.width, height: rowHeight)
             )
         }
@@ -331,16 +376,24 @@ extension UsageDetailsView {
         )
     }
 
-    func weeklyQuotaTitle(source: QuotaViewOption) -> String {
+    func weeklyQuotaTitle(source: QuotaViewOption, isFiveHour: Bool = false) -> String {
+        let name: String
+        switch source {
+        case .codex: name = "Codex"
+        case .gemini: name = "Gemini"
+        case .claude: name = "Claude"
+        case .api: name = "API"
+        case .all: name = t(.all)
+        }
         switch AppLanguage.current {
         case .chinese:
-            return source == .codex ? "Codex 一周剩余" : "Claude 一周剩余"
+            return isFiveHour ? "\(name) 5小时剩余" : "\(name) 一周剩余"
         case .traditionalChinese:
-            return source == .codex ? "Codex 一週剩餘" : "Claude 一週剩餘"
+            return isFiveHour ? "\(name) 5小時剩餘" : "\(name) 一週剩餘"
         case .japanese:
-            return source == .codex ? "Codex 週間残量" : "Claude 週間残量"
+            return isFiveHour ? "\(name) 5時間残量" : "\(name) 週間残量"
         default:
-            return source == .codex ? "Codex Weekly Remaining" : "Claude Weekly Remaining"
+            return isFiveHour ? "\(name) 5h Remaining" : "\(name) Weekly Remaining"
         }
     }
 
@@ -372,12 +425,13 @@ extension UsageDetailsView {
             return
         }
         let limit = snapshot.liveLimits.first { $0.id == source.liveLimitID }
-        let window = limit?.secondary
+        let resolved = overviewQuotaWindow(for: limit, source: source)
+        let window = resolved.window
         let actualRemaining = window.map { min(100, max(0, $0.remainingPercent)) }
         let comparison = window.flatMap { paceComparison(for: $0) }
 
         var rows: [WeeklyQuotaHoverOverlayView.Row] = []
-        rows.append(.init(label: "实际剩余", value: actualRemaining.map { "\(Int(round($0)))%" } ?? "--", color: source == .codex ? accentBlue : accentAmber))
+        rows.append(.init(label: "实际剩余", value: actualRemaining.map { "\(Int(round($0)))%" } ?? "--", color: overviewQuotaColor(for: source)))
         if let comparison {
             let expectedRemaining = min(100, max(0, 100 - comparison.progressPercent))
             rows.append(.init(label: "预计剩余", value: "\(Int(round(expectedRemaining)))%", color: NSColor.white.withAlphaComponent(0.88)))
@@ -409,19 +463,19 @@ extension UsageDetailsView {
         origin.x = max(container.minX + 10, min(origin.x, container.maxX - width - 10))
         origin.y = max(container.minY + 10, min(origin.y, container.maxY - height - 10))
 
-        let title = weeklyQuotaTitle(source: source)
+        let title = weeklyQuotaTitle(source: source, isFiveHour: resolved.isFiveHourFallback)
         let contentID = ([title] + rows.flatMap { [$0.label, $0.value] }).joined(separator: "\u{1f}")
         weeklyQuotaHoverOverlay.show(title: title, rows: rows, contentID: contentID, origin: origin)
     }
 
     func metricCardValueFont(text: String, maxWidth: CGFloat, preferredSize: CGFloat) -> NSFont {
         var size = preferredSize
-        while size > 14 {
+        while size > 10.5 {
             let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .bold)
             if measuredTextWidth(text, font: font) <= maxWidth {
                 return font
             }
-            size -= 1
+            size -= 0.5
         }
         return .monospacedDigitSystemFont(ofSize: size, weight: .bold)
     }

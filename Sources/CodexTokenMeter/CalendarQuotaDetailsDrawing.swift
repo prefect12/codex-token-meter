@@ -1855,42 +1855,91 @@ extension UsageDetailsView {
         return byName.values.sorted { $0.usage.total > $1.usage.total }
     }
 
-    func weekSourceSplit(snapshot: DetailsSnapshot, summary: ContributionWeekSummary) -> (codex: Int64, claude: Int64, api: Int64)? {
-        let visible = Set(QuotaViewOption.visiblePlatformCases)
-        guard selectedDetailsSource == .all, visible.contains(.codex), visible.contains(.claude) else { return nil }
+    struct SourceSplitSlice {
+        let name: String
+        let value: Int64
+        let color: NSColor
+    }
+
+    func weekSourceSplit(snapshot: DetailsSnapshot, summary: ContributionWeekSummary) -> [SourceSplitSlice]? {
+        let visible = QuotaViewOption.visiblePlatformCases
+        guard selectedDetailsSource == .all, visible.count >= 2 else { return nil }
         let selectedDays = Set(summary.days.map(\.day))
-        let codex = snapshot.codex.byDay
-            .filter { selectedDays.contains($0.day) }
-            .reduce(Int64(0)) { $0 + $1.usage.total }
-        let claude = snapshot.claude.byDay
-            .filter { selectedDays.contains($0.day) }
-            .reduce(Int64(0)) { $0 + $1.usage.total }
-        let api = visible.contains(.api)
-            ? snapshot.api.byDay
-                .filter { selectedDays.contains($0.day) }
-                .reduce(Int64(0)) { $0 + $1.usage.total }
-            : 0
-        guard codex + claude > 0 else { return nil }
-        return (codex, claude, api)
+        var slices: [SourceSplitSlice] = []
+        for source in visible {
+            let total: Int64
+            let name: String
+            let color: NSColor
+            switch source {
+            case .codex:
+                total = snapshot.codex.byDay.filter { selectedDays.contains($0.day) }.reduce(Int64(0)) { $0 + $1.usage.total }
+                name = "Codex"
+                color = NSColor(calibratedRed: 0.45, green: 0.50, blue: 1.00, alpha: 1.0)
+            case .gemini:
+                total = snapshot.gemini.byDay.filter { selectedDays.contains($0.day) }.reduce(Int64(0)) { $0 + $1.usage.total }
+                name = "Gemini"
+                color = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
+            case .claude:
+                total = snapshot.claude.byDay.filter { selectedDays.contains($0.day) }.reduce(Int64(0)) { $0 + $1.usage.total }
+                name = "Claude"
+                color = NSColor(calibratedRed: 0.898, green: 0.420, blue: 0.278, alpha: 1.0)
+            case .api:
+                total = snapshot.api.byDay.filter { selectedDays.contains($0.day) }.reduce(Int64(0)) { $0 + $1.usage.total }
+                name = "API"
+                color = .systemTeal
+            case .all:
+                continue
+            }
+            if total > 0 {
+                slices.append(SourceSplitSlice(name: name, value: total, color: color))
+            }
+        }
+        guard !slices.isEmpty else { return nil }
+        return slices
     }
 
     var daySourceSplitPanelExtent: CGFloat { 216 }
 
-    func daySourceSplit(snapshot: DetailsSnapshot, day: DayUsage) -> (codex: Int64, claude: Int64, api: Int64)? {
-        let visible = Set(QuotaViewOption.visiblePlatformCases)
-        guard selectedDetailsSource == .all, visible.contains(.codex), visible.contains(.claude) else { return nil }
-        let codex = snapshot.codex.byDay.first { $0.day == day.day }?.usage.total ?? 0
-        let claude = snapshot.claude.byDay.first { $0.day == day.day }?.usage.total ?? 0
-        let api = visible.contains(.api) ? (snapshot.api.byDay.first { $0.day == day.day }?.usage.total ?? 0) : 0
-        guard codex + claude > 0 else { return nil }
-        return (codex, claude, api)
+    func daySourceSplit(snapshot: DetailsSnapshot, day: DayUsage) -> [SourceSplitSlice]? {
+        let visible = QuotaViewOption.visiblePlatformCases
+        guard selectedDetailsSource == .all, visible.count >= 2 else { return nil }
+        var slices: [SourceSplitSlice] = []
+        for source in visible {
+            let total: Int64
+            let name: String
+            let color: NSColor
+            switch source {
+            case .codex:
+                total = snapshot.codex.byDay.first { $0.day == day.day }?.usage.total ?? 0
+                name = "Codex"
+                color = NSColor(calibratedRed: 0.45, green: 0.50, blue: 1.00, alpha: 1.0)
+            case .gemini:
+                total = snapshot.gemini.byDay.first { $0.day == day.day }?.usage.total ?? 0
+                name = "Gemini"
+                color = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
+            case .claude:
+                total = snapshot.claude.byDay.first { $0.day == day.day }?.usage.total ?? 0
+                name = "Claude"
+                color = NSColor(calibratedRed: 0.898, green: 0.420, blue: 0.278, alpha: 1.0)
+            case .api:
+                total = snapshot.api.byDay.first { $0.day == day.day }?.usage.total ?? 0
+                name = "API"
+                color = .systemTeal
+            case .all:
+                continue
+            }
+            if total > 0 {
+                slices.append(SourceSplitSlice(name: name, value: total, color: color))
+            }
+        }
+        guard !slices.isEmpty else { return nil }
+        return slices
     }
 
-    func drawDaySourceSplit(_ split: (codex: Int64, claude: Int64, api: Int64), rect: NSRect) {
-        let codexColor = NSColor(calibratedRed: 0.45, green: 0.50, blue: 1.00, alpha: 1.0)
-        let claudeColor = NSColor(calibratedRed: 0.898, green: 0.420, blue: 0.278, alpha: 1.0)
-        let apiColor = NSColor.systemTeal
-        let total = Double(split.codex + split.claude + split.api)
+    func drawDaySourceSplit(_ split: [SourceSplitSlice], rect: NSRect) {
+        let totalValue = split.reduce(Int64(0)) { $0 + $1.value }
+        guard totalValue > 0 else { return }
+        let total = Double(totalValue)
 
         drawText(t(.sourceSplit), rect: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: 16), font: .systemFont(ofSize: 11, weight: .semibold), color: NSColor.white.withAlphaComponent(0.46))
 
@@ -1900,15 +1949,11 @@ extension UsageDetailsView {
         let center = NSPoint(x: ringRect.midX, y: ringRect.midY)
         let radius = ringSize / 2 - lineWidth / 2
 
-        var rows: [(name: String, value: Int64, share: CGFloat, color: NSColor)] = [
-            ("Codex", split.codex, CGFloat(Double(split.codex) / total), codexColor),
-            ("Claude", split.claude, CGFloat(Double(split.claude) / total), claudeColor)
-        ]
-        if split.api > 0 {
-            rows.append(("API", split.api, CGFloat(Double(split.api) / total), apiColor))
+        let rows: [(name: String, value: Int64, share: CGFloat, color: NSColor)] = split.map {
+            ($0.name, $0.value, CGFloat(Double($0.value) / total), $0.color)
         }
 
-        if let onlyRow = rows.first(where: { $0.share >= 1 }) {
+        if let onlyRow = rows.first(where: { $0.share >= 0.9999 }) {
             let path = NSBezierPath(ovalIn: ringRect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
             path.lineWidth = lineWidth
             onlyRow.color.setStroke()
@@ -1929,13 +1974,15 @@ extension UsageDetailsView {
 
         let legendX = ringRect.maxX + 14
         let legendW = max(0, rect.maxX - legendX)
+        let rowStep: CGFloat = rows.count >= 4 ? 17 : (rows.count == 3 ? 21 : 28)
+        let topOffset: CGFloat = rows.count >= 3 ? 2 : 8
         for (index, row) in rows.enumerated() {
-            let y = ringRect.minY + 8 + CGFloat(index) * 28
+            let y = ringRect.minY + topOffset + CGFloat(index) * rowStep
             row.color.setFill()
             NSBezierPath(ovalIn: NSRect(x: legendX, y: y + 4, width: 8, height: 8)).fill()
-            drawText(row.name, rect: NSRect(x: legendX + 14, y: y, width: 70, height: 16), font: .systemFont(ofSize: 11, weight: .semibold), color: NSColor.white.withAlphaComponent(0.78))
+            drawText(row.name, rect: NSRect(x: legendX + 14, y: y, width: 60, height: 16), font: .systemFont(ofSize: 11, weight: .semibold), color: NSColor.white.withAlphaComponent(0.78))
             let valueText = "\(compact(row.value)) · \(String(format: "%.1f%%", row.share * 100))"
-            drawRight(valueText, rect: NSRect(x: legendX + 84, y: y, width: max(0, legendW - 84), height: 16), color: row.color, font: .monospacedDigitSystemFont(ofSize: 11, weight: .bold))
+            drawRight(valueText, rect: NSRect(x: legendX + 74, y: y, width: max(0, legendW - 74), height: 16), color: row.color, font: .monospacedDigitSystemFont(ofSize: 11, weight: .bold))
         }
     }
 

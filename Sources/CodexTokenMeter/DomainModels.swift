@@ -556,10 +556,16 @@ enum APICostEstimator {
         if let manualRate = ManualModelPriceStore.shared.rate(for: modelName) {
             return manualRate
         }
-        if let catalogRate = OpenRouterPricingCatalog.shared.rate(for: modelName) {
-            return catalogRate
+        if modelName.contains("/") {
+            if let catalogRate = OpenRouterPricingCatalog.shared.rate(for: modelName) {
+                return catalogRate
+            }
+            return BuiltInAPIModelRates.rate(for: modelName)
         }
-        return BuiltInAPIModelRates.rate(for: modelName)
+        if let builtInRate = BuiltInAPIModelRates.rate(for: modelName) {
+            return builtInRate
+        }
+        return OpenRouterPricingCatalog.shared.rate(for: modelName)
     }
 }
 
