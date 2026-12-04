@@ -7,33 +7,96 @@ private let shortFolderNameCache: NSCache<NSString, NSString> = {
     return cache
 }()
 
+enum TaskBarLocale {
+    static var isChinese: Bool {
+        for suite in ["local.ai-token-meter", "local.codex-token-meter"] {
+            if let shared = UserDefaults(suiteName: suite)?.string(forKey: "appLanguage") {
+                let lowered = shared.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if lowered.hasPrefix("zh") || lowered == "chinese" || lowered == "traditionalchinese" {
+                    return true
+                }
+                if !lowered.isEmpty {
+                    return false
+                }
+            }
+        }
+        return Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? true
+    }
+}
+
+/// Strip raw Markdown formatting markers from assistant summaries so Task Bar
+/// rows read like crisp plain-text previews instead of raw `**bold**` / `` `code` ``.
+func stripMarkdownForPreview(_ raw: String) -> String {
+    var text = raw
+        .replacingOccurrences(of: "\r\n", with: "\n")
+        .replacingOccurrences(of: "\r", with: "\n")
+
+    // Remove fenced code block delimiters while keeping inner text readable.
+    text = text.replacingOccurrences(of: #"```[a-zA-Z0-9_+-]*\n?"#, with: " ", options: .regularExpression)
+    text = text.replacingOccurrences(of: "```", with: " ")
+
+    // Convert Markdown links `[label](url)` -> `label`.
+    text = text.replacingOccurrences(of: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1", options: .regularExpression)
+
+    // Strip leading heading / blockquote / bullet markers per line.
+    let cleanedLines = text
+        .split(separator: "\n", omittingEmptySubsequences: true)
+        .map { line -> String in
+            var s = String(line).trimmingCharacters(in: .whitespaces)
+            s = s.replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+            s = s.replacingOccurrences(of: #"^>\s*"#, with: "", options: .regularExpression)
+            s = s.replacingOccurrences(of: #"^[-*+]\s+"#, with: "", options: .regularExpression)
+            return s
+        }
+        .filter { !$0.isEmpty }
+    text = cleanedLines.joined(separator: " ")
+
+    // Strip standalone Markdown horizontal rules.
+    text = text.replacingOccurrences(of: #"(?m)^\s*([-*_])\1{2,}\s*$"#, with: " ", options: .regularExpression)
+    text = text.replacingOccurrences(of: #"\s+---+\s+"#, with: " ", options: .regularExpression)
+
+    // Strip inline emphasis and code ticks.
+    text = text.replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "$1", options: .regularExpression)
+    text = text.replacingOccurrences(of: #"__([^_]+)__"#, with: "$1", options: .regularExpression)
+    text = text.replacingOccurrences(of: #"`([^`]+)`"#, with: "$1", options: .regularExpression)
+    text = text.replacingOccurrences(of: "~~", with: "")
+    text = text.replacingOccurrences(of: "**", with: "")
+    text = text.replacingOccurrences(of: "__", with: "")
+    text = text.replacingOccurrences(of: "`", with: "")
+
+    // Collapse repeated whitespace.
+    text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 private func summaryText(runningCount: Int, waitingCount: Int, unreadCount: Int) -> String {
+    let zh = TaskBarLocale.isChinese
     if runningCount == 0 && waitingCount == 0 && unreadCount == 0 {
-        return "All caught up"
+        return zh ? "全部已处理" : "All caught up"
     }
     var parts: [String] = []
     if runningCount > 0 {
-        parts.append("\(runningCount) running")
+        parts.append(zh ? "\(runningCount) 运行中" : "\(runningCount) running")
     }
     if waitingCount > 0 {
-        parts.append("\(waitingCount) waiting")
+        parts.append(zh ? "\(waitingCount) 待输入" : "\(waitingCount) waiting")
     }
     if unreadCount > 0 {
-        parts.append("\(unreadCount) unread")
+        parts.append(zh ? "\(unreadCount) 已完成" : "\(unreadCount) done")
     }
-    return parts.joined(separator: "  ·  ")
+    return parts.joined(separator: " · ")
 }
 
 func statusColor(_ status: ThreadRunStatus) -> NSColor {
     switch status {
     case .running:
-        return NSColor(calibratedRed: 0.35, green: 0.74, blue: 0.38, alpha: 1)
+        return NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.60, alpha: 1)
     case .stale:
-        return NSColor(calibratedWhite: 0.60, alpha: 1)
+        return NSColor(calibratedWhite: 0.58, alpha: 1)
     case .waiting:
-        return NSColor(calibratedRed: 0.91, green: 0.48, blue: 0.28, alpha: 1)
+        return NSColor(calibratedRed: 0.98, green: 0.75, blue: 0.14, alpha: 1)
     case .unread:
-        return NSColor(calibratedRed: 0.36, green: 0.62, blue: 0.91, alpha: 1)
+        return NSColor(calibratedRed: 0.38, green: 0.65, blue: 0.98, alpha: 1)
     }
 }
 
@@ -50,28 +113,34 @@ func compactStatusLabel(_ status: ThreadRunStatus) -> String {
     }
 }
 
-/// Brighter, more saturated status colors used for icons, accents, and chips.
+/// Crisp jewel-tone status colors aligned with AI Token Meter's dark slate UI.
 func statusAccentColor(_ status: ThreadRunStatus) -> NSColor {
     switch status {
     case .running:
-        return NSColor(calibratedRed: 0.30, green: 0.80, blue: 0.45, alpha: 1)
+        return NSColor(calibratedRed: 0.20, green: 0.83, blue: 0.60, alpha: 1)
     case .stale:
-        return NSColor(calibratedWhite: 0.68, alpha: 1)
+        return NSColor(calibratedWhite: 0.58, alpha: 1)
     case .waiting:
-        return NSColor(calibratedRed: 0.98, green: 0.68, blue: 0.20, alpha: 1)
+        return NSColor(calibratedRed: 0.98, green: 0.75, blue: 0.14, alpha: 1)
     case .unread:
-        return NSColor(calibratedRed: 0.36, green: 0.62, blue: 0.98, alpha: 1)
+        return NSColor(calibratedRed: 0.38, green: 0.65, blue: 0.98, alpha: 1)
     }
 }
 
 func rowStatusLabel(_ status: ThreadRunStatus) -> String {
+    if TaskBarLocale.isChinese {
+        switch status {
+        case .running: return "运行中"
+        case .stale: return "无活动"
+        case .waiting: return "待输入"
+        case .unread: return "已完成"
+        }
+    }
     switch status {
     case .running: return "Running"
     case .stale: return "Inactive"
-    case .waiting:
-        return "Waiting"
-    case .unread:
-        return "Done"
+    case .waiting: return "Waiting"
+    case .unread: return "Done"
     }
 }
 
@@ -366,7 +435,19 @@ func tooltipRow(for field: TaskHoverField, item: CodexThreadItem) -> ThreadToolt
 }
 
 func tooltipModelName(_ model: String) -> String {
-    let parts = model.split(separator: "-", omittingEmptySubsequences: false)
+    let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    let lowered = trimmed.lowercased()
+    if lowered.hasPrefix("gemini-") {
+        let stripped = lowered
+            .replacingOccurrences(of: #"-tiered-(xhigh|high|medium|low)$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"-(xhigh|high|medium|low)$"#, with: "", options: .regularExpression)
+        let parts = stripped.split(separator: "-")
+        if parts.count >= 3 {
+            let suffix = parts.dropFirst(2).map(\.capitalized).joined(separator: " ")
+            return "Gemini \(parts[1]) \(suffix)"
+        }
+    }
+    let parts = lowered.split(separator: "-", omittingEmptySubsequences: false)
     if parts.count >= 3,
        parts[0] == "claude",
        ["opus", "sonnet", "haiku", "fable", "mythos"].contains(parts[1]),
@@ -382,7 +463,7 @@ func tooltipModelName(_ model: String) -> String {
        parts.dropFirst(2).allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isLetter) }) {
         return "GPT \(parts[1]) \(parts.dropFirst(2).map(\.capitalized).joined(separator: " "))"
     }
-    return model
+    return trimmed
 }
 
 func cleanedTooltipRows(_ rows: [ThreadTooltipRow]) -> [ThreadTooltipRow] {
@@ -408,24 +489,28 @@ func tooltipStatusLabel(_ status: ThreadRunStatus) -> String {
     }
 }
 
-var menuPanelWidth: CGFloat { TaskBarBuild.isClassicPage ? 420 : 460 }
-let taskBarPopoverMinWidth: CGFloat = 340
+var menuPanelWidth: CGFloat { TaskBarBuild.isClassicPage ? 444 : 464 }
+let taskBarPopoverMinWidth: CGFloat = 360
 let taskBarPopoverMinHeight: CGFloat = 200
 let taskBarVisibleThreadLimit = 12
 let taskBarCandidateThreadLimit = 48
-// Shared control-surface tokens keep the floating popover and task cards cohesive.
+// Shared slate dark palette aligned with AI Token Meter and modern macOS command surfaces.
 var menuPanelBackground: NSColor {
     TaskBarBuild.isClassicPage
-        ? NSColor(calibratedWhite: 0.105, alpha: 0.97)
-        : NSColor(calibratedRed: 0.035, green: 0.037, blue: 0.050, alpha: 0.985)
+        ? NSColor(calibratedRed: 0.071, green: 0.086, blue: 0.114, alpha: 0.985)
+        : NSColor(calibratedRed: 0.055, green: 0.068, blue: 0.092, alpha: 0.985)
 }
-let taskBarPanelBorder = NSColor(calibratedWhite: 1.0, alpha: 0.13)
-let taskBarCardBackground = NSColor(calibratedRed: 0.095, green: 0.090, blue: 0.105, alpha: 0.94)
-let taskBarCardHover = NSColor(calibratedRed: 0.155, green: 0.135, blue: 0.145, alpha: 0.94)
-let taskBarWarmAccent = NSColor(calibratedRed: 1.0, green: 0.50, blue: 0.20, alpha: 1.0)
-var taskBarRowHeight: CGFloat { TaskBarBuild.isClassicPage ? 92 : 98 }
-let taskBarCompactRowHeight: CGFloat = 72
-let taskBarEmptyStateHeight: CGFloat = 120
+let taskBarPanelBorder = NSColor(calibratedWhite: 1.0, alpha: 0.11)
+let taskBarCardBackground = NSColor(calibratedRed: 0.102, green: 0.125, blue: 0.172, alpha: 0.95)
+let taskBarCardHover = NSColor(calibratedRed: 0.137, green: 0.168, blue: 0.228, alpha: 0.98)
+let taskBarCardBorder = NSColor(calibratedWhite: 1.0, alpha: 0.075)
+let taskBarCardHoverBorder = NSColor(calibratedWhite: 1.0, alpha: 0.16)
+let taskBarSegmentBackground = NSColor(calibratedRed: 0.086, green: 0.106, blue: 0.145, alpha: 0.98)
+let taskBarSegmentActive = NSColor(calibratedRed: 0.165, green: 0.204, blue: 0.282, alpha: 1.0)
+let taskBarWarmAccent = NSColor(calibratedRed: 0.36, green: 0.56, blue: 0.98, alpha: 1.0)
+var taskBarRowHeight: CGFloat { 102 }
+let taskBarCompactRowHeight: CGFloat = 80
+let taskBarEmptyStateHeight: CGFloat = 112
 
 /// The experimental Island surface uses a denser, continuous activity stream.
 /// Keep the stable Task Bar's configurable row sizing unchanged.
@@ -499,9 +584,17 @@ func isOpenCodeThread(_ item: CodexThreadItem) -> Bool {
         || item.id.hasPrefix("opencode:")
 }
 
+func isAntigravityThread(_ item: CodexThreadItem) -> Bool {
+    item.source == "antigravity"
+        || item.id.hasPrefix("antigravity:")
+}
+
 func sourceLabel(_ item: CodexThreadItem) -> String {
     if isClaudeThread(item) {
         return "Claude"
+    }
+    if isAntigravityThread(item) {
+        return "Gemini"
     }
     if isVSCodeThread(item) {
         // `vscode` is a Codex state-store launch hint, not a separate AI
@@ -522,6 +615,9 @@ func sourceLabel(_ item: CodexThreadItem) -> String {
 func sourceColor(_ item: CodexThreadItem) -> NSColor {
     if isClaudeThread(item) {
         return NSColor(calibratedRed: 0.91, green: 0.48, blue: 0.28, alpha: 1)
+    }
+    if isAntigravityThread(item) {
+        return NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1)
     }
     if isVSCodeThread(item) {
         return NSColor(calibratedRed: 0.45, green: 0.58, blue: 1.0, alpha: 1)

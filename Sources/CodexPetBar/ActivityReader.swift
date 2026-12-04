@@ -522,6 +522,7 @@ final class CodexActivityReader {
     private let home = NSHomeDirectory()
     private let claudeHomeReader = ClaudeHomeActivityReader()
     private let openCodeReader = OpenCodeActivityReader()
+    private let antigravityReader = AntigravityActivityReader()
     private var rolloutScanCache: [String: RolloutScanState] = [:]
     private var claudeScanCache: [String: ClaudeScanState] = [:]
     private var rolloutURLCacheByThreadID: [String: URL] = [:]
@@ -691,6 +692,9 @@ final class CodexActivityReader {
             byID[item.id] = item
         }
         for item in openCodeReader.read(limit: max(limit, 8), cutoff: claudeHomeCutoff) {
+            byID[item.id] = item
+        }
+        for item in antigravityReader.read(limit: max(limit, 8), cutoff: claudeHomeCutoff) {
             byID[item.id] = item
         }
 

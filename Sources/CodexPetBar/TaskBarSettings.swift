@@ -277,7 +277,7 @@ enum TaskBarSettings {
         get {
             guard let raw = UserDefaults.standard.string(forKey: pageStyleKey),
                   let style = TaskBarPageStyle(rawValue: raw) else {
-                return .island
+                return .classic
             }
             return style
         }
@@ -554,7 +554,7 @@ private enum TaskBarSettingsInfo: CaseIterable {
         case .threadSort:
             return "“手动排序”可在 Task Bar 列表中上下拖动同一状态分组的任务；置顶任务始终保持在列表最上方。"
         case .sourceLabel:
-            return "显示任务来自哪个本地来源：Codex、Claude Code 与 OpenCode 都只读取你在“数据目录”页指定的本机文件。"
+            return "显示任务来自哪个本地来源：Codex、Gemini / Antigravity、Claude Code 与 OpenCode 都只读取本机状态文件。"
         case .tokenUnit:
             return "只影响 hover 中的输入 / 输出等数字；缓存率和金额不变。"
         }
@@ -1130,7 +1130,7 @@ final class TaskBarSettingsView: NSView, NSTextFieldDelegate {
             color: .white
         )
         drawText(
-            "Task Bar 只在本地读取 Codex、Claude Code 与 Claude Desktop Home 会话数据。",
+            "Task Bar 只在本地读取 Codex、Gemini / Antigravity、Claude Code、Claude Desktop Home 与 OpenCode 会话数据。",
             rect: NSRect(x: dataCard.minX + 18, y: dataCard.minY + 58, width: dataCard.width - 36, height: 18),
             font: .systemFont(ofSize: 12.5, weight: .medium),
             color: NSColor.white.withAlphaComponent(0.62)
@@ -1432,7 +1432,7 @@ final class TaskBarSettingsView: NSView, NSTextFieldDelegate {
         NSBezierPath(rect: NSRect(x: width, y: 0, width: 1, height: bounds.height)).stroke()
 
         drawText("Task Bar", rect: NSRect(x: 28, y: 28, width: width - 56, height: 28), font: .systemFont(ofSize: 20, weight: .bold), color: .white)
-        drawText("Codex + Claude", rect: NSRect(x: 28, y: 58, width: width - 56, height: 20), font: .systemFont(ofSize: 13, weight: .semibold), color: NSColor.white.withAlphaComponent(0.52))
+        drawText("Codex · Gemini · Claude", rect: NSRect(x: 28, y: 58, width: width - 56, height: 20), font: .systemFont(ofSize: 13, weight: .semibold), color: NSColor.white.withAlphaComponent(0.52))
 
         sidebarItemRects.removeAll(keepingCapacity: true)
         for (index, section) in TaskBarSettingsSection.allCases.enumerated() {

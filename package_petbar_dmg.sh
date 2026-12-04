@@ -54,6 +54,7 @@ codesign --force --deep --sign "AudioWhisperDev" "$STAGE/Task Bar.app"
   --app-drop-link 466 180 \
   --no-internet-enable \
   --overwrite \
+  "$@" \
   "$DMG" "$STAGE"
 hdiutil verify "$DMG"
 

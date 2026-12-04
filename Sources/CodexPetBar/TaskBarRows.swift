@@ -88,8 +88,10 @@ private final class SubtaskCountBadgeView: NSView {
     private let font = NSFont.systemFont(ofSize: 9.5, weight: .medium)
 
     init(count: Int) {
-        text = "\(count) \(count == 1 ? "Subtask" : "Subtasks")"
-        super.init(frame: NSRect(x: 0, y: 0, width: 66, height: 22))
+        text = TaskBarLocale.isChinese
+            ? "\(count) 个子任务"
+            : "\(count) \(count == 1 ? "Subtask" : "Subtasks")"
+        super.init(frame: NSRect(x: 0, y: 0, width: 68, height: 20))
         wantsLayer = true
     }
 
@@ -206,16 +208,18 @@ final class ThreadRowView: NSView {
 
         let accent = statusAccentColor(item.status)
 
-        titleLabel.stringValue = item.title
+        titleLabel.stringValue = stripMarkdownForPreview(item.title)
         titleLabel.font = .systemFont(ofSize: subtaskCount > 0 ? 12.5 : 13, weight: .semibold)
-        titleLabel.textColor = .white
+        titleLabel.textColor = NSColor.white.withAlphaComponent(0.96)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         addSubview(titleLabel)
 
-        detailLabel.stringValue = item.preview ?? detailText(for: item)
+        let rawPreview = item.preview ?? detailText(for: item)
+        let cleanedPreview = stripMarkdownForPreview(rawPreview)
+        detailLabel.stringValue = cleanedPreview.isEmpty ? rawPreview : cleanedPreview
         detailLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        detailLabel.textColor = NSColor(calibratedWhite: 0.62, alpha: 1)
+        detailLabel.textColor = NSColor.white.withAlphaComponent(0.62)
         detailLabel.maximumNumberOfLines = 2
         detailLabel.lineBreakMode = .byTruncatingTail
         detailLabel.cell?.wraps = true
@@ -225,12 +229,12 @@ final class ThreadRowView: NSView {
         let clockConfig = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
         clockIconView.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)?
             .withSymbolConfiguration(clockConfig)
-        clockIconView.contentTintColor = NSColor(calibratedWhite: 0.5, alpha: 1)
+        clockIconView.contentTintColor = NSColor.white.withAlphaComponent(0.42)
         clockIconView.imageScaling = .scaleProportionallyDown
         addSubview(clockIconView)
 
-        durationLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
-        durationLabel.textColor = NSColor(calibratedWhite: 0.5, alpha: 1)
+        durationLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        durationLabel.textColor = NSColor.white.withAlphaComponent(0.46)
         durationLabel.lineBreakMode = .byClipping
         addSubview(durationLabel)
 
@@ -287,9 +291,14 @@ final class ThreadRowView: NSView {
             planProgressView.isHidden = true
         }
 
-        if TaskBarBuild.isBeta || rowLayout == .standard {
+        if TaskBarBuild.isBeta {
             // Status word plus the source label share a single trailing line.
             metaStatusLabel.attributedStringValue = rowMetadataAttributed(for: item, showSource: showPlatformLabel)
+            platformLabel.isHidden = true
+        } else if rowLayout == .standard {
+            // Standard card draws crisp tinted pills in draw(_:) on the bottom metadata strip.
+            metaDotView.isHidden = true
+            metaStatusLabel.isHidden = true
             platformLabel.isHidden = true
         } else {
             // Status and source get their own lines in the left rail.
@@ -523,58 +532,136 @@ final class ThreadRowView: NSView {
             return
         }
 
-        if TaskBarBuild.isClassicPage {
-            NSColor(calibratedWhite: 1.0, alpha: 0.06).setFill()
-            NSRect(x: 20, y: 0, width: bounds.width - 40, height: 1).fill()
-            if !isSwipeTracking || swipeOffset > -1 {
-                let barRect = NSRect(x: 8 + swipeOffset, y: 14, width: 3.5, height: bounds.height - 28)
-                statusAccentColor(item.status).setFill()
-                NSBezierPath(roundedRect: barRect, xRadius: 1.75, yRadius: 1.75).fill()
-            }
-            if swipeOffset < -1, isReadDismissible(item.status) {
-                let revealWidth = min(ThreadRowView.dismissRevealWidth, -swipeOffset + 16)
-                let revealRect = NSRect(x: bounds.maxX - revealWidth - 8, y: 6, width: revealWidth, height: bounds.height - 12)
-                NSColor.systemRed.withAlphaComponent(0.82).setFill()
-                NSBezierPath(roundedRect: revealRect, xRadius: 10, yRadius: 10).fill()
-                drawDismissLabel(in: revealRect)
-            }
-            guard isHovering, !isSwipeTracking else { return }
-            let hoverColor = item.plan == nil ? NSColor.controlAccentColor.withAlphaComponent(0.12) : NSColor.white.withAlphaComponent(0.055)
-            hoverColor.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 4), xRadius: 12, yRadius: 12).fill()
-            return
-        }
-
         let cardRect = bounds.insetBy(dx: 12, dy: 4)
-        let card = NSBezierPath(roundedRect: cardRect, xRadius: 14, yRadius: 14)
+        let card = NSBezierPath(roundedRect: cardRect, xRadius: 12, yRadius: 12)
         (isHovering ? taskBarCardHover : taskBarCardBackground).setFill()
         card.fill()
-        taskBarPanelBorder.withAlphaComponent(isHovering ? 1 : 0.58).setStroke()
+        let strokeColor = isHovering ? taskBarCardHoverBorder : taskBarCardBorder
+        strokeColor.setStroke()
         card.lineWidth = 1
         card.stroke()
 
-        // Colored status accent bar at the leading edge.
+        // Leading colored status accent bar.
         if !isSwipeTracking || swipeOffset > -1 {
-            let barRect = NSRect(x: 18 + swipeOffset, y: 16, width: 3.5, height: bounds.height - 32)
-            statusAccentColor(item.status).setFill()
-            NSBezierPath(roundedRect: barRect, xRadius: 1.75, yRadius: 1.75).fill()
+            let accent = statusAccentColor(item.status)
+            let barRect = NSRect(x: cardRect.minX + 6 + swipeOffset, y: cardRect.minY + 11, width: 3, height: cardRect.height - 22)
+            accent.setFill()
+            NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5).fill()
+        }
+
+        if rowLayout == .standard {
+            drawStandardMetadataPills(in: cardRect)
+        } else {
+            // Subtle divider between the compact metadata rail and the content column.
+            let dividerX = 30 + 72 + 2 + swipeOffset
+            NSColor.white.withAlphaComponent(0.065).setFill()
+            NSRect(x: dividerX, y: cardRect.minY + 12, width: 1, height: cardRect.height - 24).fill()
         }
 
         if swipeOffset < -1 {
             let revealWidth = min(ThreadRowView.dismissRevealWidth, -swipeOffset + 16)
             let revealRect = NSRect(
-                x: bounds.maxX - revealWidth - 8,
-                y: 6,
+                x: bounds.maxX - revealWidth - 12,
+                y: 4,
                 width: revealWidth,
-                height: bounds.height - 12
+                height: bounds.height - 8
             )
-            NSColor.systemRed.withAlphaComponent(0.82).setFill()
-            NSBezierPath(roundedRect: revealRect, xRadius: 10, yRadius: 10).fill()
+            NSColor.systemRed.withAlphaComponent(0.84).setFill()
+            NSBezierPath(roundedRect: revealRect, xRadius: 11, yRadius: 11).fill()
             drawDismissLabel(in: revealRect)
         }
-        guard isHovering, !isSwipeTracking else { return }
-        taskBarWarmAccent.withAlphaComponent(item.plan == nil ? 0.025 : 0.055).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 12, dy: 4), xRadius: 14, yRadius: 14).fill()
+    }
+
+    private func drawStandardMetadataPills(in cardRect: NSRect) {
+        let accent = statusAccentColor(item.status)
+        let pillY: CGFloat = cardRect.minY + 8
+        let pillHeight: CGFloat = 18
+        var x: CGFloat = cardRect.minX + 18 + swipeOffset
+        let maxX = max(x, clockIconView.frame.minX - 8)
+
+        func drawPill(
+            text: String,
+            textColor: NSColor,
+            fillColor: NSColor,
+            borderColor: NSColor?,
+            dotColor: NSColor? = nil,
+            font: NSFont = .systemFont(ofSize: 10, weight: .semibold)
+        ) {
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
+            let textSize = (text as NSString).size(withAttributes: attrs)
+            let dotSpace: CGFloat = dotColor == nil ? 0 : 9
+            let width = ceil(textSize.width) + dotSpace + 12
+            guard x + width <= maxX else { return }
+            let pillRect = NSRect(x: x, y: pillY, width: width, height: pillHeight)
+            let path = NSBezierPath(roundedRect: pillRect, xRadius: 5.5, yRadius: 5.5)
+            fillColor.setFill()
+            path.fill()
+            if let borderColor {
+                borderColor.setStroke()
+                path.lineWidth = 0.75
+                path.stroke()
+            }
+            var textX = pillRect.minX + 6
+            if let dotColor {
+                let dotRect = NSRect(x: textX, y: pillRect.midY - 2.5, width: 5, height: 5)
+                dotColor.setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+                textX += dotSpace
+            }
+            let textY = pillRect.midY - ceil(textSize.height) / 2
+            (text as NSString).draw(at: NSPoint(x: textX, y: textY), withAttributes: attrs)
+            x += width + 6
+        }
+
+        // 1. Status pill
+        drawPill(
+            text: rowStatusLabel(item.status),
+            textColor: accent,
+            fillColor: accent.withAlphaComponent(0.14),
+            borderColor: accent.withAlphaComponent(0.24),
+            dotColor: accent
+        )
+
+        // 2. Platform pill (Codex / Gemini / Claude / OpenCode)
+        if showPlatformLabel {
+            let platformColor = sourceColor(item)
+            drawPill(
+                text: sourceLabel(item),
+                textColor: platformColor,
+                fillColor: platformColor.withAlphaComponent(0.14),
+                borderColor: platformColor.withAlphaComponent(0.24)
+            )
+        }
+
+        // 3. Project folder pill
+        if let cwd = item.cwd, !cwd.isEmpty {
+            let folder = shortFolderName(cwd)
+            if !folder.isEmpty && folder != "unknown" {
+                let clipped = folder.count > 18 ? String(folder.prefix(17)) + "…" : folder
+                drawPill(
+                    text: clipped,
+                    textColor: NSColor.white.withAlphaComponent(0.66),
+                    fillColor: NSColor.white.withAlphaComponent(0.055),
+                    borderColor: NSColor.white.withAlphaComponent(0.09),
+                    font: .systemFont(ofSize: 10, weight: .medium)
+                )
+            }
+        }
+
+        // 4. Friendly model tag if room remains
+        if let model = item.model, !model.isEmpty {
+            let friendly = tooltipModelName(model)
+            if !friendly.isEmpty {
+                let clipped = friendly.count > 18 ? String(friendly.prefix(17)) + "…" : friendly
+                drawPill(
+                    text: clipped,
+                    textColor: NSColor.white.withAlphaComponent(0.50),
+                    fillColor: NSColor.white.withAlphaComponent(0.04),
+                    borderColor: nil,
+                    font: .monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
+                )
+            }
+        }
     }
 
     override func layout() {
@@ -640,56 +727,56 @@ final class ThreadRowView: NSView {
         NSBezierPath.fill(NSRect(x: 32, y: bounds.maxY - 1, width: bounds.width - 50, height: 1))
     }
 
-    /// Title and detail stacked over a single metadata line (time · status · source).
+    /// Elevated card layout: Title (top) + clean 2-line preview (middle) +
+    /// tinted metadata pills on the left and monospaced clock on the right (bottom).
     private func layoutStandard() {
         let offset = swipeOffset
-        let classic = TaskBarBuild.isClassicPage
-        let contentX: CGFloat = classic ? 26 : 34
-        let contentWidth = max(120, bounds.width - (classic ? 18 : 30) - contentX)
+        let contentX: CGFloat = 30
+        let trailingInset: CGFloat = 24
+        let contentWidth = max(120, bounds.width - trailingInset - contentX)
 
-        layoutTitleAndPin(x: contentX, y: bounds.height - 32, width: contentWidth, offset: offset)
-        detailLabel.frame = NSRect(x: contentX + offset, y: 28, width: contentWidth, height: 32)
+        layoutTitleAndPin(x: contentX, y: bounds.height - 31, width: contentWidth, offset: offset)
+        detailLabel.frame = NSRect(x: contentX + offset, y: 34, width: contentWidth, height: 34)
 
-        // Clock symbol sits optically low inside its image box; keep it slightly lower
-        // while nudging text down so the glyph centers align visually.
-        clockIconView.frame = NSRect(x: contentX + offset, y: 13, width: 11, height: 11)
-        durationLabel.frame = NSRect(x: contentX + 16 + offset, y: 9, width: 58, height: 15)
-        metaDotView.frame = NSRect(x: contentX + 76 + offset, y: 14, width: 5, height: 5)
-        metaStatusLabel.frame = NSRect(x: contentX + 87 + offset, y: 10.5, width: max(0, contentWidth - 87), height: 15)
+        let durationFont = durationLabel.font ?? NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        let durationWidth = ceil((durationLabel.stringValue as NSString).size(withAttributes: [.font: durationFont]).width) + 6
+        let durationX = bounds.width - trailingInset - durationWidth
+        durationLabel.alignment = .right
+        durationLabel.frame = NSRect(x: durationX + offset, y: 12.5, width: durationWidth, height: 15)
+        clockIconView.frame = NSRect(x: durationX - 13 + offset, y: 15.5, width: 10, height: 10)
     }
 
     /// Metadata (time / status / source) stacked in a narrow left rail, with the
     /// title and detail filling the remaining width so rows stay short.
     private func layoutCompact() {
         let offset = swipeOffset
-        let classic = TaskBarBuild.isClassicPage
-        let contentX: CGFloat = classic ? 26 : 34
-        let railWidth: CGFloat = 66
+        let contentX: CGFloat = 30
+        let railWidth: CGFloat = 72
         let railGap: CGFloat = 10
         let rightX = contentX + railWidth + railGap
-        let rightWidth = max(80, bounds.width - (classic ? 18 : 30) - rightX)
+        let rightWidth = max(80, bounds.width - 24 - rightX)
 
         layoutTitleAndPin(x: rightX, y: bounds.height - 30, width: rightWidth, offset: offset)
-        detailLabel.frame = NSRect(x: rightX + offset, y: 8, width: rightWidth, height: 32)
+        detailLabel.frame = NSRect(x: rightX + offset, y: 10, width: rightWidth, height: 34)
 
-        // Vertically center however many meta lines are visible (time, status, [source]).
         let lineHeight: CGFloat = 15
-        let lineGap: CGFloat = 6
+        let lineGap: CGFloat = 5
         let showsSource = !platformLabel.isHidden
         let lineCount: CGFloat = showsSource ? 3 : 2
         let groupHeight = lineHeight * lineCount + lineGap * (lineCount - 1)
         var lineY = bounds.height - (bounds.height - groupHeight) / 2 - lineHeight
 
-        clockIconView.frame = NSRect(x: contentX + offset, y: lineY + 2, width: 11, height: 11)
-        durationLabel.frame = NSRect(x: contentX + 14 + offset, y: lineY - 0.5, width: railWidth - 14, height: lineHeight)
+        durationLabel.alignment = .left
+        clockIconView.frame = NSRect(x: contentX + offset, y: lineY + 2, width: 10, height: 10)
+        durationLabel.frame = NSRect(x: contentX + 14 + offset, y: lineY - 0.5, width: railWidth - 10, height: lineHeight)
         lineY -= lineHeight + lineGap
 
         metaDotView.frame = NSRect(x: contentX + 1 + offset, y: lineY + 5, width: 5, height: 5)
-        metaStatusLabel.frame = NSRect(x: contentX + 11 + offset, y: lineY, width: railWidth - 11, height: lineHeight)
+        metaStatusLabel.frame = NSRect(x: contentX + 11 + offset, y: lineY, width: railWidth - 8, height: lineHeight)
         lineY -= lineHeight + lineGap
 
         if showsSource {
-            platformLabel.frame = NSRect(x: contentX + offset, y: lineY, width: railWidth, height: lineHeight)
+            platformLabel.frame = NSRect(x: contentX + offset, y: lineY, width: railWidth + 4, height: lineHeight)
         }
     }
 
@@ -763,7 +850,8 @@ final class ThreadRowView: NSView {
             .foregroundColor: NSColor.white.withAlphaComponent(0.94),
             .paragraphStyle: paragraph
         ]
-        ("移除" as NSString).draw(in: rect.insetBy(dx: 10, dy: 22), withAttributes: attributes)
+        let label = TaskBarLocale.isChinese ? "移除" : "Remove"
+        (label as NSString).draw(in: rect.insetBy(dx: 10, dy: 22), withAttributes: attributes)
     }
 
     private func settleScrollSwipe() {
@@ -794,19 +882,24 @@ final class ThreadRowView: NSView {
 
     private func updateElapsedLabel() {
         let text = statusElapsedText(for: item) ?? ""
+        let changed = durationLabel.stringValue != text
         durationLabel.stringValue = text
         durationLabel.isHidden = text.isEmpty
         clockIconView.isHidden = text.isEmpty
+        if changed && rowLayout == .standard {
+            needsLayout = true
+            needsDisplay = true
+        }
     }
 
     private static let dismissRevealWidth: CGFloat = 86
     private static let dismissThreshold: CGFloat = 58
-    private static let dismissIconSize: CGFloat = 16
+    private static let dismissIconSize: CGFloat = 15
     private static let actionIconGap: CGFloat = 7
-    private static let dismissTrailingInset: CGFloat = 18
-    private static let pinIconSize: CGFloat = 16
+    private static let dismissTrailingInset: CGFloat = 22
+    private static let pinIconSize: CGFloat = 15
     private static let titlePinGap: CGFloat = 8
-    private static let pinTrailingInset: CGFloat = 18
+    private static let pinTrailingInset: CGFloat = 22
 }
 
 final class ThreadGroupView: NSView {
@@ -881,10 +974,10 @@ final class ThreadGroupView: NSView {
                 width: bounds.width - 57,
                 height: CGFloat(subtaskViews.count) * Self.childHeight
             )
-            NSColor.white.withAlphaComponent(0.025).setFill()
-            NSBezierPath(roundedRect: groupRect, xRadius: 9, yRadius: 9).fill()
-            NSColor.white.withAlphaComponent(0.10).setStroke()
-            let border = NSBezierPath(roundedRect: groupRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+            NSColor(calibratedRed: 0.088, green: 0.108, blue: 0.150, alpha: 0.94).setFill()
+            NSBezierPath(roundedRect: groupRect, xRadius: 10, yRadius: 10).fill()
+            taskBarCardBorder.setStroke()
+            let border = NSBezierPath(roundedRect: groupRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
             border.lineWidth = 1
             border.stroke()
         }
@@ -900,7 +993,7 @@ final class ThreadGroupView: NSView {
             tree.move(to: NSPoint(x: treeX, y: centerY))
             tree.line(to: NSPoint(x: 45, y: centerY))
         }
-        NSColor.white.withAlphaComponent(TaskBarBuild.isBeta ? 0.14 : 0.24).setStroke()
+        NSColor(calibratedRed: 0.50, green: 0.60, blue: 0.78, alpha: TaskBarBuild.isBeta ? 0.16 : 0.30).setStroke()
         tree.lineWidth = 1
         tree.stroke()
     }
@@ -923,7 +1016,7 @@ final class SubtaskRowView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let previewLabel = NSTextField(labelWithString: "")
-    private let subtitleLabel = NSTextField(labelWithString: "Subtask")
+    private let subtitleLabel = NSTextField(labelWithString: TaskBarLocale.isChinese ? "子任务" : "Subtask")
     private let statusIconView = NSImageView()
     private let statusLabel = NSTextField(labelWithString: "")
     private var trackingAreaRef: NSTrackingArea?
@@ -951,7 +1044,9 @@ final class SubtaskRowView: NSView {
         titleLabel.lineBreakMode = .byTruncatingTail
         addSubview(titleLabel)
 
-        previewLabel.stringValue = item.preview ?? detailText(for: item)
+        let rawSubtaskPreview = item.preview ?? detailText(for: item)
+        let cleanedSubtaskPreview = stripMarkdownForPreview(rawSubtaskPreview)
+        previewLabel.stringValue = cleanedSubtaskPreview.isEmpty ? rawSubtaskPreview : cleanedSubtaskPreview
         previewLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
         previewLabel.textColor = NSColor(calibratedWhite: 0.64, alpha: 1)
         previewLabel.maximumNumberOfLines = 2
@@ -1016,8 +1111,8 @@ final class SubtaskRowView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if isHovering {
-            NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 3), xRadius: 7, yRadius: 7).fill()
+            taskBarCardHover.withAlphaComponent(0.85).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 3), xRadius: 8, yRadius: 8).fill()
         }
         guard frame.minY > 0 else { return }
     }
@@ -1246,9 +1341,11 @@ private final class TaskPlanTooltipView: NSView {
         guard let plan else { return }
         let cardRect = NSRect(x: cardInset, y: 0, width: cardWidth, height: bounds.height)
             .insetBy(dx: 0.5, dy: 0.5)
-        NSColor(calibratedWhite: 0.095, alpha: 0.985).setFill()
+        let tooltipBg = NSColor(calibratedRed: 0.075, green: 0.092, blue: 0.128, alpha: 0.985)
+        let tooltipBorder = NSColor(calibratedRed: 0.42, green: 0.52, blue: 0.72, alpha: 0.24)
+        tooltipBg.setFill()
         NSBezierPath(roundedRect: cardRect, xRadius: 12, yRadius: 12).fill()
-        NSColor.white.withAlphaComponent(0.17).setStroke()
+        tooltipBorder.setStroke()
         let border = NSBezierPath(roundedRect: cardRect, xRadius: 12, yRadius: 12)
         border.lineWidth = 1
         border.stroke()
@@ -1259,9 +1356,9 @@ private final class TaskPlanTooltipView: NSView {
         pointer.line(to: NSPoint(x: 1.5, y: pointerY))
         pointer.line(to: NSPoint(x: cardInset + 0.5, y: pointerY + 11))
         pointer.close()
-        NSColor(calibratedWhite: 0.095, alpha: 0.985).setFill()
+        tooltipBg.setFill()
         pointer.fill()
-        NSColor.white.withAlphaComponent(0.17).setStroke()
+        tooltipBorder.setStroke()
         pointer.lineWidth = 1
         pointer.stroke()
 
@@ -1462,11 +1559,11 @@ private final class ThreadTooltipView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        NSColor(calibratedWhite: 0.025, alpha: 0.96).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        NSColor(calibratedRed: 0.068, green: 0.084, blue: 0.118, alpha: 0.975).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).fill()
 
-        NSColor.white.withAlphaComponent(0.16).setStroke()
-        let border = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+        NSColor(calibratedRed: 0.42, green: 0.52, blue: 0.72, alpha: 0.24).setStroke()
+        let border = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
         border.lineWidth = 1
         border.stroke()
 
@@ -1563,7 +1660,9 @@ final class MenuSeparatorView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        (TaskBarBuild.isClassicPage ? NSColor(calibratedWhite: 0.33, alpha: 0.72) : NSColor.white.withAlphaComponent(0.10)).setFill()
+        (TaskBarBuild.isClassicPage
+            ? NSColor(calibratedRed: 0.45, green: 0.55, blue: 0.74, alpha: 0.15)
+            : NSColor.white.withAlphaComponent(0.10)).setFill()
         NSRect(x: inset, y: floor(bounds.height / 2), width: bounds.width - inset * 2, height: 1).fill()
     }
 }
@@ -1657,19 +1756,20 @@ final class CommandButtonBarView: NSView {
         onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
+        let zh = TaskBarLocale.isChinese
         settingsButton = CommandButtonBarView.makeButton(
-            title: "Settings",
+            title: zh ? "设置" : "Settings",
             symbolName: "gearshape",
-            tint: NSColor(calibratedWhite: 0.78, alpha: 1),
+            tint: NSColor.white.withAlphaComponent(0.76),
             action: onOpenSettings
         )
         quitButton = CommandButtonBarView.makeButton(
-            title: "Quit",
+            title: zh ? "退出" : "Quit",
             symbolName: "power",
-            tint: NSColor(calibratedRed: 0.94, green: 0.36, blue: 0.34, alpha: 1),
+            tint: NSColor(calibratedRed: 0.96, green: 0.42, blue: 0.40, alpha: 1),
             action: onQuit
         )
-        super.init(frame: NSRect(x: 0, y: 0, width: menuPanelWidth, height: 46))
+        super.init(frame: NSRect(x: 0, y: 0, width: menuPanelWidth, height: 42))
         wantsLayer = true
         layer?.backgroundColor = (TaskBarBuild.isClassicPage ? menuPanelBackground : NSColor.clear).cgColor
         addSubview(settingsButton)
@@ -1739,8 +1839,12 @@ final class TaskCountView: NSView {
     }
 
     func update(shown: Int, total: Int) {
-        let noun = total == 1 ? "task" : "tasks"
-        label.stringValue = "\(shown) of \(total) \(noun)"
+        if TaskBarLocale.isChinese {
+            label.stringValue = "已显示 \(shown) / 共 \(total) 个任务"
+        } else {
+            let noun = total == 1 ? "task" : "tasks"
+            label.stringValue = "\(shown) of \(total) \(noun)"
+        }
     }
 
     override func layout() {
@@ -1776,6 +1880,8 @@ final class TaskBarRowsView: NSView {
     private let onManualOrderCommitted: ([String]) -> Void
     private var draggedGroup: ThreadGroupView?
 
+    private static let verticalListPadding: CGFloat = 6
+
     init(
         rowViews: [NSView],
         manualReorderEnabled: Bool = false,
@@ -1785,7 +1891,7 @@ final class TaskBarRowsView: NSView {
         arrangedHeights = rowViews.map(\.frame.height)
         self.manualReorderEnabled = manualReorderEnabled
         self.onManualOrderCommitted = onManualOrderCommitted
-        let height = arrangedHeights.reduce(CGFloat(0), +)
+        let height = arrangedHeights.reduce(CGFloat(0), +) + Self.verticalListPadding * 2
         super.init(frame: NSRect(x: 0, y: 0, width: menuPanelWidth, height: height))
         wantsLayer = true
         layer?.backgroundColor = menuPanelBackground.cgColor
@@ -1834,7 +1940,7 @@ final class TaskBarRowsView: NSView {
 
     override func layout() {
         super.layout()
-        var y: CGFloat = 0
+        var y: CGFloat = Self.verticalListPadding
         for (index, view) in arrangedViews.enumerated() {
             let height = arrangedHeights[index]
             view.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)

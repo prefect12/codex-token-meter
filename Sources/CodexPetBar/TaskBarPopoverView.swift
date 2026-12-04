@@ -169,8 +169,16 @@ final class TaskBarPopoverContentView: NSView {
         let maxRowsHeight = max(taskBarEmptyStateHeight, taskBarPopoverMaxHeight() - fixedHeight)
         let naturalRowsHeight = min(rowsContentHeight, maxRowsHeight)
         let naturalHeight = fixedHeight + naturalRowsHeight
-        let naturalSize = NSSize(width: menuPanelWidth, height: naturalHeight)
-        let initialSize = TaskBarSettings.clampedPopoverSize(initialSize ?? naturalSize)
+        let preferredWidth = initialSize?.width ?? menuPanelWidth
+        // Treat any persisted user-dragged height as a viewport cap rather than
+        // forcing an oversized empty void when only 1-2 tasks are visible.
+        let targetHeight: CGFloat
+        if let persistedHeight = initialSize?.height {
+            targetHeight = min(persistedHeight, naturalHeight)
+        } else {
+            targetHeight = naturalHeight
+        }
+        let resolvedSize = TaskBarSettings.clampedPopoverSize(NSSize(width: preferredWidth, height: max(naturalHeight > taskBarPopoverMinHeight ? targetHeight : naturalHeight, min(naturalHeight, taskBarPopoverMinHeight))))
 
         let scrollView = NSScrollView(frame: .zero)
         scrollView.borderType = .noBorder
@@ -181,7 +189,7 @@ final class TaskBarPopoverContentView: NSView {
         scrollView.documentView = rowsView
         rowsScrollView = scrollView
 
-        super.init(frame: NSRect(origin: .zero, size: initialSize))
+        super.init(frame: NSRect(origin: .zero, size: resolvedSize))
         wantsLayer = true
         let classic = TaskBarBuild.isClassicPage
         layer?.backgroundColor = (classic ? menuPanelBackground : NSColor.clear).cgColor
@@ -200,6 +208,9 @@ final class TaskBarPopoverContentView: NSView {
         headerView.isHidden = usesExternalSurface
         tabsView.isHidden = usesExternalSurface
         topSeparator.isHidden = usesExternalSurface
+        headerView.onSelectTab = { [weak self] tab in
+            self?.tabsView.selectExternally(tab)
+        }
         resizeHandle.onResize = { [weak self] size, persist in
             self?.applyResize(size, persist: persist)
         }
@@ -214,8 +225,23 @@ final class TaskBarPopoverContentView: NSView {
         }
     }
 
-    /// Re-filter and swap the list rows in place, keeping the surrounding chrome
-    /// (header, tabs, footer) and the popover size stable so switching tabs never flashes.
+    private func preferredNaturalHeight() -> CGFloat {
+        let navigationChromeHeight = usesExternalSurface ? 0 : (
+            headerView.frame.height
+            + tabsView.frame.height
+            + topSeparator.frame.height
+        )
+        let fixedHeight = navigationChromeHeight
+            + taskCountHeight
+            + bottomSeparator.frame.height
+            + commandBar.frame.height
+        let maxRowsHeight = max(taskBarEmptyStateHeight, taskBarPopoverMaxHeight() - fixedHeight)
+        let naturalRowsHeight = min(rowsContentHeight, maxRowsHeight)
+        return fixedHeight + naturalRowsHeight
+    }
+
+    /// Re-filter and swap the list rows in place, smoothly fitting height to content
+    /// so switching tabs never leaves a giant blank void.
     private func selectTab(_ tab: TaskBarTab) {
         guard tab != selectedTab else { return }
         selectedTab = tab
@@ -253,6 +279,14 @@ final class TaskBarPopoverContentView: NSView {
         rowsContentHeight = newRowsView.frame.height
         rowsScrollView.documentView = newRowsView
         taskCountView.update(shown: filtered.count, total: totalCount)
+        let fittedHeight = TaskBarSettings.clampedPopoverSize(
+            NSSize(width: bounds.width, height: preferredNaturalHeight())
+        ).height
+        if abs(fittedHeight - bounds.height) > 2 {
+            let nextSize = NSSize(width: bounds.width, height: fittedHeight)
+            setFrameSize(nextSize)
+            onResize(nextSize, false)
+        }
         needsLayout = true
         layoutSubtreeIfNeeded()
         if !TaskBarBuild.isClassicPage {
