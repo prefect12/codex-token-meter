@@ -204,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             unreadCount: unreadCount,
             selectedTab: selectedTab,
             showPlatformLabels: TaskBarSettings.showPlatformLabels,
-            rowLayout: TaskBarBuild.isClassicPage ? .compact : TaskBarSettings.rowLayout,
+            rowLayout: TaskBarSettings.rowLayout,
             onOpenThread: { [weak self] id in
                 self?.openThread(id: id)
             },
@@ -340,6 +340,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        if let selectedItem, isAntigravityThread(selectedItem) {
+            openAntigravityApp()
+            return
+        }
+        if id.hasPrefix("antigravity:") {
+            openAntigravityApp()
+            return
+        }
+
         if let selectedItem, isOpenCodeThread(selectedItem) {
             openOpenCodeSession(selectedItem)
             return
@@ -381,6 +390,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, _ in }
+    }
+
+    private func openAntigravityApp() {
+        let candidates = [
+            URL(fileURLWithPath: "/Applications/Antigravity.app", isDirectory: true),
+            URL(fileURLWithPath: "\(NSHomeDirectory())/Applications/Antigravity.app", isDirectory: true)
+        ]
+        let appURL = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) })
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.antigravity")
+        guard let appURL else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
         NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, _ in }
     }
 

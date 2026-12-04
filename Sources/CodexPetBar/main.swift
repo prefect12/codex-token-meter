@@ -23,7 +23,7 @@ private func printThreads() {
         .sorted(by: stableThreadOrder)
         .limitedForTaskBar(limit: taskBarVisibleThreadLimit)
     if items.isEmpty {
-        print("No running or unread Codex, Claude, or OpenCode turns")
+        print("No running or unread Codex, Gemini, Claude, or OpenCode turns")
         return
     }
     func printItem(_ item: CodexThreadItem, prefix: String = "") {
@@ -159,7 +159,32 @@ private func testTaskLaunchRouting() {
         fputs("internal approval visibility self-test failed\n", stderr)
         exit(1)
     }
-    print("task launch routing self-test passed: internal approvals hidden; ordinary roots and children preserved; paginated and legacy tasks deep-link to Codex")
+
+    // Verify Markdown stripping for previews & Gemini/Antigravity source routing.
+    let markdownSample = "**建议用 Codex 这套测试。** 查看 `v1049` 与 [PR #298](https://example.com) # 标题"
+    let stripped = stripMarkdownForPreview(markdownSample)
+    guard stripped == "建议用 Codex 这套测试。 查看 v1049 与 PR #298 # 标题",
+          !stripped.contains("**"),
+          !stripped.contains("`"),
+          stripMarkdownForPreview("### **标题**\n> 引用内容") == "标题 引用内容" else {
+        fputs("markdown stripping self-test failed: \(stripped)\n", stderr)
+        exit(1)
+    }
+    let geminiFixture = CodexThreadItem(
+        id: "antigravity:test-1", title: "Gemini fixture", preview: nil, cwd: "/Users/demo/Projects/CodexTokenMeter",
+        lastActivity: Date(), startedAt: nil, externalReadAt: nil,
+        status: .running, turns: 2, compressionCount: nil, source: "antigravity",
+        isExplicitUnread: false, codexUpdatedAt: nil, tokensUsed: 120_000,
+        tokenBreakdown: TokenBreakdown(), model: "gemini-4-neon-high", threadKind: .root,
+        parentThreadID: nil, agentNickname: nil, agentPath: nil, plan: nil, launchTarget: .codexDesktop
+    )
+    guard isAntigravityThread(geminiFixture),
+          sourceLabel(geminiFixture) == "Gemini",
+          tooltipModelName("gemini-4-neon-high") == "Gemini 4 Neon" else {
+        fputs("gemini source routing self-test failed\n", stderr)
+        exit(1)
+    }
+    print("task launch routing self-test passed: internal approvals hidden; ordinary roots and children preserved; markdown preview stripping and Gemini routing passed")
 }
 
 private func testClosedPipeWrite() {
@@ -178,7 +203,7 @@ private func testClosedPipeWrite() {
 }
 
 private func testHoverCost() {
-    let item = CodexThreadItem(
+    let luna = CodexThreadItem(
         id: "cost-fixture", title: "cost-fixture", preview: nil, cwd: nil,
         lastActivity: Date(), startedAt: nil, externalReadAt: nil,
         status: .unread, turns: 1, compressionCount: nil, source: "codex",
@@ -190,14 +215,32 @@ private func testHoverCost() {
         model: "gpt-5.6-luna", threadKind: .root, parentThreadID: nil,
         agentNickname: nil, agentPath: nil, plan: nil, launchTarget: .codexDesktop
     )
-    guard let value = TaskCostEstimator.usdValue(for: item),
-          abs(value - 4.05) < 0.000_001,
-          TaskCostEstimator.displayUSD(value) == "USD 4.05",
-          tooltipRow(for: .cost, item: item)?.value == "USD 4.05" else {
-        fputs("hover cost self-test failed\n", stderr)
+    let gemini = CodexThreadItem(
+        id: "antigravity:cost-fixture", title: "gemini-cost", preview: nil, cwd: nil,
+        lastActivity: Date(), startedAt: nil, externalReadAt: nil,
+        status: .running, turns: 2, compressionCount: nil, source: "antigravity",
+        isExplicitUnread: false, codexUpdatedAt: nil, tokensUsed: 2_000_000,
+        tokenBreakdown: TokenBreakdown(
+            input: 1_500_000, cachedInput: 600_000, output: 500_000,
+            reasoningOutput: 0, total: 2_000_000, hasDetailedCounters: true
+        ),
+        model: "gemini-4-neon-high", threadKind: .root, parentThreadID: nil,
+        agentNickname: nil, agentPath: nil, plan: nil, launchTarget: .codexDesktop
+    )
+    guard let lunaValue = TaskCostEstimator.usdValue(for: luna),
+          abs(lunaValue - 0.81) < 0.000_001,
+          TaskCostEstimator.displayUSD(lunaValue) == "USD 0.8100",
+          tooltipRow(for: .cost, item: luna)?.value == "USD 0.8100",
+          let geminiValue = TaskCostEstimator.usdValue(for: gemini),
+          abs(geminiValue - 10.29) < 0.000_001,
+          TaskCostEstimator.displayUSD(geminiValue) == "USD 10.29",
+          tooltipRow(for: .cost, item: gemini)?.value == "USD 10.29" else {
+        let lv = TaskCostEstimator.usdValue(for: luna).map { String($0) } ?? "nil"
+        let gv = TaskCostEstimator.usdValue(for: gemini).map { String($0) } ?? "nil"
+        fputs("hover cost self-test failed (luna=\(lv), gemini=\(gv))\n", stderr)
         exit(1)
     }
-    print("hover cost self-test passed: cached input and output priced as API equivalent")
+    print("hover cost self-test passed: cached input and output priced as API equivalent (Codex + Gemini)")
 }
 
 private func mockTaskBarThreads() -> [CodexThreadItem] {
@@ -213,13 +256,15 @@ private func mockTaskBarThreads() -> [CodexThreadItem] {
         nickname: String? = nil,
         agentPath: String? = nil,
         plan: TaskPlan? = nil,
-        launchTarget: TaskLaunchTarget = .codexDesktop
+        launchTarget: TaskLaunchTarget = .codexDesktop,
+        model: String = "gpt-5-codex",
+        cwd: String = "/Users/demo/Projects/CodexTokenMeter"
     ) -> CodexThreadItem {
         CodexThreadItem(
             id: id,
             title: title,
             preview: preview,
-            cwd: "/Users/demo/Projects/task-bar",
+            cwd: cwd,
             lastActivity: Date().addingTimeInterval(-ago),
             startedAt: Date().addingTimeInterval(-ago),
             externalReadAt: nil,
@@ -238,7 +283,7 @@ private func mockTaskBarThreads() -> [CodexThreadItem] {
                 total: 1_100_000,
                 hasDetailedCounters: true
             ),
-            model: "gpt-5-codex",
+            model: model,
             threadKind: kind,
             parentThreadID: parentID,
             agentNickname: nickname,
@@ -258,10 +303,10 @@ private func mockTaskBarThreads() -> [CodexThreadItem] {
         ]
     )
     return [
-        item(id: "codex:1", title: "这是怎么回事", preview: "已通过 PR 合并到 `main`。", status: .unread, ago: 75, source: "vscode", launchTarget: .visualStudioCode),
-        item(id: "codex:poster", title: "我在川西形成我之前做了个地图，你找找那…", preview: "我会用 `generate-trip-map` 增加独立的“一键最短路径”按钮。", status: .running, ago: 482, source: "codex", plan: demoPlan),
-        item(id: "codex:claude-home", title: "挖掘 Task Bar 支持 Claude Home 对话", preview: "候选验证通过：双 App 构建、周统计解析、实时额度。", status: .running, ago: 230, source: "codex", plan: demoPlan),
-        item(id: "codex:campaign", title: "实现这个需求", preview: "测试 Mongo 查询正在等待集群响应；不会修改任何数据。", status: .running, ago: 888, source: "codex"),
+        item(id: "codex:1", title: "我想上线 1049，1063 和 1067 还在和业务对齐", preview: "**建议用 Codex 这套测试。** 它交付的是你选定的 **v1049**，并已通过 `PR #298` 合并到 `main`。", status: .unread, ago: 75, source: "vscode", launchTarget: .visualStudioCode, model: "gpt-6.2-sol", cwd: "/Users/demo/Projects/CampaignStrategy"),
+        item(id: "antigravity:ui-polish", title: "优化 Task Bar UI 与接入 Gemini 活跃任务", preview: "已完成 **Antigravity** 只读 SQLite 接入，正在运行 `build_petbar.sh` 与截图验收。", status: .running, ago: 185, source: "antigravity", plan: demoPlan, model: "gemini-4-neon-high", cwd: "/Users/demo/Projects/CodexTokenMeter"),
+        item(id: "codex:poster", title: "我在川西行程之前做了个地图，帮忙加上一键最短路径", preview: "我会用 `generate-trip-map` 增加独立的“一键最短路径”按钮。", status: .running, ago: 482, source: "codex", plan: demoPlan, model: "gpt-6.2-astra", cwd: "/Users/demo/Projects/trip-map"),
+        item(id: "codex:campaign", title: "等待确认测试环境发布窗口", preview: "测试 Mongo 查询已完成，等待确认是否合并 `test_base` 并触发部署。", status: .waiting, ago: 888, source: "codex", model: "gpt-6.1-sol", cwd: "/Users/demo/Projects/Arachne"),
         item(id: "codex:poster:wall", title: "构思 Codex 对战 Claude 海报", preview: "正在完善限额墙方案。", status: .running, ago: 86, source: "codex", kind: .subtask, parentID: "codex:poster", nickname: "Kepler", agentPath: "/root/poster_wall"),
         item(id: "codex:poster:kickdoor", title: "构思 Codex 对战 Claude 海报", preview: "踢门方案已经完成。", status: .unread, ago: 250, source: "codex", kind: .subtask, parentID: "codex:poster", nickname: "Locke", agentPath: "/root/poster_kickdoor"),
         item(id: "codex:poster:knockout", title: "构思 Codex 对战 Claude 海报", preview: "击倒方案已经完成。", status: .unread, ago: 280, source: "codex", kind: .subtask, parentID: "codex:poster", nickname: "Mill", agentPath: "/root/poster_knockout")
@@ -293,6 +338,13 @@ private func renderTaskBar(to path: String, showPlanHover: Bool = false, showRow
     case "done": selectedTab = .done
     default: selectedTab = .all
     }
+    let layoutArg = CommandLine.arguments.first { $0.hasPrefix("--layout=") }.map { String($0.dropFirst(9)) }
+    let renderRowLayout: TaskRowLayoutStyle
+    switch layoutArg {
+    case "standard": renderRowLayout = .standard
+    case "compact": renderRowLayout = .compact
+    default: renderRowLayout = TaskBarSettings.rowLayout
+    }
     let content = TaskBarPopoverContentView(
         threads: mock,
         runningCount: running,
@@ -300,7 +352,7 @@ private func renderTaskBar(to path: String, showPlanHover: Bool = false, showRow
         unreadCount: unread,
         selectedTab: selectedTab,
         showPlatformLabels: true,
-        rowLayout: TaskBarSettings.rowLayout,
+        rowLayout: renderRowLayout,
         onOpenThread: { _ in },
         onDismissThread: { _ in },
         onTogglePin: { _ in },

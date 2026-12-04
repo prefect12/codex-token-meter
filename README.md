@@ -14,7 +14,7 @@
 | App | 当前源码版本 | 主要用途 | 安装位置 |
 | --- | --- | --- | --- |
 | AI Token Meter | `0.2.30 (44)` | 用量、额度、模型、成本、空间与配置 | `/Applications/AI Token Meter.app` |
-| Task Bar | `0.1.22 (23)` | 多来源任务收件箱与快速跳转 | `/Applications/Task Bar.app` |
+| Task Bar | `0.1.23 (24)` | 多来源任务收件箱与快速跳转 | `/Applications/Task Bar.app` |
 
 > `main` 可能领先于最近一次 GitHub Release。版本号来自当前源码的 bundle 元数据；下载页显示的是最近一次正式发布包。
 
@@ -312,7 +312,7 @@ OpenCode / OpenChamber: ~/.local/share/opencode/opencode.db
 
 ```text
 dist/AI-Token-Meter-0.2.30.dmg
-dist/Task-Bar-0.1.22.dmg
+dist/Task-Bar-0.1.23.dmg
 ```
 
 ## 命令行检查
