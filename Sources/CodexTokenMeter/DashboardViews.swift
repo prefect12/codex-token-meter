@@ -1765,6 +1765,9 @@ final class DashboardView: NSView {
     private let dayChart = UsageChartView()
     private let platformQuotaView = PlatformQuotaRingsOverviewView()
     private let serviceStatusView = CodexStatusChipView()
+    private let usRelayStatusView = USRelayStatusView()
+    private var usRelaySnapshot = USRelayHours.current()
+    private var usRelayRowHeight: CGFloat { usRelaySnapshot == nil ? 0 : 36 }
     private let sessionsLabel = NSTextField(labelWithString: "")
     private let buttonsStack = NSStackView()
     private var buttonsByKey: [L10nKey: NSButton] = [:]
@@ -1795,13 +1798,28 @@ final class DashboardView: NSView {
     var preferredPopoverSize: NSSize {
         if state.selectedQuota == .all {
             let extraRows = max(0, QuotaViewOption.visiblePlatformCases.count - 3)
-            return NSSize(width: Self.allOverviewSize.width, height: Self.allOverviewSize.height + CGFloat(extraRows) * 46)
+            return NSSize(
+                width: Self.allOverviewSize.width,
+                height: Self.allOverviewSize.height + CGFloat(extraRows) * 46 + usRelayRowHeight
+            )
         }
-        return Self.singlePlatformSize
+        return NSSize(
+            width: Self.singlePlatformSize.width,
+            height: Self.singlePlatformSize.height + usRelayRowHeight
+        )
+    }
+
+    func refreshUSRelayHours() {
+        usRelaySnapshot = USRelayHours.current()
+        usRelayStatusView.snapshot = usRelaySnapshot
+        usRelayStatusView.isHidden = usRelaySnapshot == nil
+        needsLayout = true
+        onPreferredSizeChanged?(preferredPopoverSize)
     }
 
     func update(_ state: DashboardState) {
         self.state = state
+        refreshUSRelayHours()
         let report = state.report
         let profileTotalReport = state.selectedWindow != .day && state.selectedQuota.usesCodexProfileAPI
             ? state.profileReport
@@ -2131,6 +2149,7 @@ final class DashboardView: NSView {
         quotaSegment.frame = NSRect(x: content.minX, y: content.minY + 52, width: quotaSegmentWidth, height: 24)
         usageLabel.frame = NSRect(x: content.minX + usageOffset, y: content.minY + 55, width: content.width - usageOffset, height: 16)
         segment.frame = NSRect(x: content.minX, y: content.minY + 82, width: content.width, height: 30)
+        usRelayStatusView.frame = NSRect(x: content.minX, y: content.minY + 118, width: content.width, height: 28)
     }
 
     private func fittedHeaderTotalFont(maxWidth: CGFloat) -> NSFont {
@@ -2178,7 +2197,7 @@ final class DashboardView: NSView {
         let sourceWidth = quotaSelectorWidth
         layoutHeader(in: content, totalWidth: 132, quotaSegmentWidth: sourceWidth, usageOffset: sourceWidth + 12)
 
-        let tableY = content.minY + 128
+        let tableY = content.minY + 128 + usRelayRowHeight
         platformQuotaView.frame = NSRect(x: content.minX, y: tableY, width: content.width, height: platformQuotaView.preferredHeight)
         primaryRing.frame = .zero
         weeklyRing.frame = .zero
@@ -2205,7 +2224,7 @@ final class DashboardView: NSView {
         layoutHeader(in: content, totalWidth: 132, quotaSegmentWidth: sourceWidth, usageOffset: sourceWidth + 12)
 
         platformQuotaView.frame = .zero
-        let ringY = content.minY + 132
+        let ringY = content.minY + 132 + usRelayRowHeight
         let ringW = (content.width - 24) / 3
         let usesLocalMetricsCard = state.selectedQuota == .api
         if usesLocalMetricsCard {
@@ -2334,7 +2353,8 @@ final class DashboardView: NSView {
         segment.toolTip = t(.usageWindow)
         addSubview(segment)
 
-        [primaryRing, weeklyRing, primaryBullet, weeklyBullet, cacheBullet, cacheRing, apiUsageMetrics, platformQuotaView, serviceStatusView].forEach { addSubview($0) }
+        [primaryRing, weeklyRing, primaryBullet, weeklyBullet, cacheBullet, cacheRing, apiUsageMetrics, platformQuotaView, serviceStatusView, usRelayStatusView].forEach { addSubview($0) }
+        refreshUSRelayHours()
         serviceStatusView.toolTip = "Open OpenAI Status"
 
         buttonsStack.orientation = .horizontal
