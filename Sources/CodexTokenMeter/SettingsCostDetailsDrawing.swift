@@ -89,13 +89,14 @@ extension UsageDetailsView {
         drawSettingText(title: t(.visibleUsageSources), hint: t(.visibleUsageSourcesHint), x: page.minX, y: page.minY + 306, width: labelW)
         let visibleSourceControls: [(String, NSSwitch)] = [
             ("Codex", visibleCodexSourceSwitch),
+            ("Gemini", visibleGeminiSourceSwitch),
             ("Claude", visibleClaudeSourceSwitch),
             ("API", visibleAPISourceSwitch)
         ]
         for (title, sourceSwitch) in visibleSourceControls {
             drawRight(
                 title,
-                rect: NSRect(x: sourceSwitch.frame.minX - 66, y: page.minY + 304, width: 60, height: 20),
+                rect: NSRect(x: sourceSwitch.frame.minX - 66, y: sourceSwitch.frame.minY + 4, width: 60, height: 20),
                 color: NSColor.white.withAlphaComponent(0.74),
                 font: .systemFont(ofSize: 11, weight: .semibold)
             )
@@ -158,7 +159,7 @@ extension UsageDetailsView {
         let providers: [(String, String, NSColor)] = [
             ("OpenRouter", "可连接读取真实余额", accentTeal),
             ("OpenCode Zen / Ox", "仅本地用量；余额未提供", accentAmber),
-            ("Codex / Claude", "订阅额度由现有只读接口提供", accentBlue)
+            ("Codex / Gemini / Claude", "订阅额度由现有只读接口或本地状态栏快照提供", accentBlue)
         ]
         var y = page.minY + 188
         for provider in providers {

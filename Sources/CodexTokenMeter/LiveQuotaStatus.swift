@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import Foundation
 import Security
 import ServiceManagement
@@ -9,6 +10,7 @@ import UserNotifications
 enum QuotaViewOption: String, CaseIterable {
     case all
     case codex
+    case gemini
     case claude
     /// Non-subscription usage detected from rollout provider metadata or
     /// provider-qualified model IDs, plus an optional local import file.
@@ -20,6 +22,8 @@ enum QuotaViewOption: String, CaseIterable {
             return .all
         case "codex", "other":
             return .codex
+        case "gemini", "antigravity":
+            return .gemini
         case "claude", "spark":
             return .claude
         case "api", "deepseek", "deepseek-api":
@@ -29,7 +33,7 @@ enum QuotaViewOption: String, CaseIterable {
         }
     }
 
-    static let platformCases: [QuotaViewOption] = [.codex, .claude, .api]
+    static let platformCases: [QuotaViewOption] = [.codex, .gemini, .claude, .api]
 
     static func selectorOptions(for enabledSources: [QuotaViewOption]) -> [QuotaViewOption] {
         let platforms = platformCases.filter(enabledSources.contains)
@@ -53,6 +57,7 @@ enum QuotaViewOption: String, CaseIterable {
         visiblePlatformCases.map { source in
             switch source {
             case .codex: return t(.codex)
+            case .gemini: return t(.gemini)
             case .claude: return t(.claude)
             case .api: return "API"
             case .all: return t(.all)
@@ -79,6 +84,7 @@ enum QuotaViewOption: String, CaseIterable {
     var liveLimitID: String {
         switch self {
         case .all, .codex: return "codex"
+        case .gemini: return "gemini"
         case .claude: return "claude"
         case .api: return "api"
         }
@@ -88,6 +94,7 @@ enum QuotaViewOption: String, CaseIterable {
         switch self {
         case .all: return t(.all)
         case .codex: return t(.codex)
+        case .gemini: return t(.gemini)
         case .claude: return t(.claude)
         case .api: return "API"
         }
@@ -97,6 +104,7 @@ enum QuotaViewOption: String, CaseIterable {
         switch self {
         case .all: return Self.visibleSourcesTitle
         case .codex: return t(.codex)
+        case .gemini: return t(.gemini)
         case .claude: return t(.claude)
         case .api: return "API"
         }
@@ -1299,7 +1307,268 @@ final class ClaudeOAuthUsageRefresher {
     }
 }
 
-func combinedLiveLimits(codexReader: LiveRateLimitReader = LiveRateLimitReader(), claudeStore: ClaudeStatuslineStore = ClaudeStatuslineStore()) -> [LiveRateLimit] {
+struct GeminiStatuslineSnapshot: Codable {
+    var capturedAt: Date
+    var primary: RateWindow?
+    var secondary: RateWindow?
+    var primaryPoolName: String?
+    var secondaryPoolName: String?
+
+    var liveRateLimit: LiveRateLimit? {
+        guard primary != nil || secondary != nil else { return nil }
+        return LiveRateLimit(
+            id: QuotaViewOption.gemini.liveLimitID,
+            name: "Gemini",
+            primary: primary,
+            secondary: secondary,
+            planType: "antigravity-statusline",
+            capturedAt: capturedAt
+        )
+    }
+}
+
+/// Captures official Antigravity CLI `statusLine` JSON payloads piped to
+/// `--gemini-statusline` (documented at antigravity.google/docs/cli/reference.md).
+final class GeminiStatuslineStore {
+    let url: URL
+
+    init(url: URL = AppSettings.appSupportDirectoryURL.appendingPathComponent("gemini-statusline.json")) {
+        self.url = url
+    }
+
+    var path: String { url.path }
+
+    func read() -> GeminiStatuslineSnapshot? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(GeminiStatuslineSnapshot.self, from: data)
+    }
+
+    func capture(stdinData: Data) throws -> GeminiStatuslineSnapshot? {
+        guard let root = try JSONSerialization.jsonObject(with: stdinData) as? [String: Any] else {
+            return read()
+        }
+        guard let quota = root["quota"] as? [String: Any] else {
+            return read()
+        }
+        let now = Date()
+        var primary: RateWindow?
+        var secondary: RateWindow?
+        var primaryPoolName: String?
+        var secondaryPoolName: String?
+
+        for (poolKey, rawPool) in quota.sorted(by: { $0.key < $1.key }) {
+            guard let pool = rawPool as? [String: Any] else { continue }
+            let lower = poolKey.lowercased()
+            guard lower.contains("gemini") || quota.count == 1 else { continue }
+            guard let remainingFraction = doubleValue(pool["remaining_fraction"]) ?? doubleValue(pool["remainingFraction"]) else {
+                continue
+            }
+            let clampedRemaining = max(0, min(1, remainingFraction))
+            let usedPercent = (1 - clampedRemaining) * 100
+            let resetDate = parseResetDate(pool, now: now)
+            let isWeekly = lower.contains("week") || lower.contains("7d")
+            let windowMinutes = isWeekly ? 10_080 : 300
+            let window = RateWindow(usedPercent: usedPercent, windowMinutes: windowMinutes, resetsAt: resetDate)
+            if isWeekly {
+                if secondary == nil || window.usedPercent > (secondary?.usedPercent ?? -1) {
+                    secondary = window
+                    secondaryPoolName = poolKey
+                }
+            } else {
+                if primary == nil || window.usedPercent > (primary?.usedPercent ?? -1) {
+                    primary = window
+                    primaryPoolName = poolKey
+                }
+            }
+        }
+
+        guard primary != nil || secondary != nil else { return read() }
+        let snapshot = GeminiStatuslineSnapshot(
+            capturedAt: now,
+            primary: primary,
+            secondary: secondary,
+            primaryPoolName: primaryPoolName,
+            secondaryPoolName: secondaryPoolName
+        )
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONEncoder.prettySorted.encode(snapshot)
+        try data.write(to: url, options: [.atomic])
+        return snapshot
+    }
+
+    func statuslineText(snapshot: GeminiStatuslineSnapshot?) -> String {
+        guard let snapshot else { return "AI Token Meter" }
+        var parts: [String] = []
+        if let primary = snapshot.primary {
+            parts.append("5h \(Int(round(max(0, 100 - primary.usedPercent))))%")
+        }
+        if let secondary = snapshot.secondary {
+            parts.append("7d \(Int(round(max(0, 100 - secondary.usedPercent))))%")
+        }
+        return parts.isEmpty ? "AI Token Meter" : "Gemini " + parts.joined(separator: " · ")
+    }
+
+    private func doubleValue(_ raw: Any?) -> Double? {
+        if let value = raw as? Double { return value }
+        if let value = raw as? Int { return Double(value) }
+        if let value = raw as? String { return Double(value) }
+        return nil
+    }
+
+    private func parseResetDate(_ pool: [String: Any], now: Date) -> Date? {
+        if let raw = (pool["reset_time"] ?? pool["resetTime"]) as? String {
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: raw), date.timeIntervalSince1970 >= 1_000_000_000 {
+                return date
+            }
+            let plain = ISO8601DateFormatter()
+            plain.formatOptions = [.withInternetDateTime]
+            if let date = plain.date(from: raw), date.timeIntervalSince1970 >= 1_000_000_000 {
+                return date
+            }
+        }
+        if let seconds = doubleValue(pool["reset_in_seconds"] ?? pool["resetInSeconds"]), seconds > 0 {
+            return now.addingTimeInterval(seconds)
+        }
+        return nil
+    }
+}
+
+/// Refreshes Gemini quota via the official documented Antigravity CLI (`agy`)
+/// `statusLine` hook when `agy` is installed locally. No prompts are sent and
+/// no tokens are consumed; `agy` terminates as soon as the statusline JSON
+/// payload is captured.
+final class GeminiCLIQuotaRefresher {
+    static let shared = GeminiCLIQuotaRefresher()
+
+    private let lock = NSLock()
+    private var inFlight = false
+    private var lastAttemptAt: Date?
+    private let refreshInterval: TimeInterval = 5 * 60
+    private let timeoutSeconds: TimeInterval = 12
+
+    private static func agyExecutableURL() -> URL? {
+        let home = NSHomeDirectory()
+        let candidates = [
+            "\(home)/.local/bin/agy",
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy"
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return nil
+    }
+
+    @discardableResult
+    func refreshIfNeeded(
+        store: GeminiStatuslineStore = GeminiStatuslineStore(),
+        force: Bool = false
+    ) -> GeminiStatuslineSnapshot? {
+        guard let agyURL = Self.agyExecutableURL() else {
+            return store.read()
+        }
+        let now = Date()
+        if !force, let existing = store.read(), now.timeIntervalSince(existing.capturedAt) < refreshInterval {
+            return existing
+        }
+
+        lock.lock()
+        if inFlight {
+            lock.unlock()
+            return store.read()
+        }
+        if !force, let lastAttemptAt, now.timeIntervalSince(lastAttemptAt) < 60 {
+            lock.unlock()
+            return store.read()
+        }
+        inFlight = true
+        lastAttemptAt = now
+        lock.unlock()
+        defer {
+            lock.lock()
+            inFlight = false
+            lock.unlock()
+        }
+
+        let previousMTime = (try? store.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        let executablePath = Bundle.main.executableURL?.path ?? "/Applications/AI Token Meter.app/Contents/MacOS/CodexTokenMeter"
+        let settingsPayload: [String: Any] = [
+            "statusLine": [
+                "type": "command",
+                "command": "\"\(executablePath)\" --gemini-statusline",
+                "stack_with_default": true
+            ]
+        ]
+        guard let settingsData = try? JSONSerialization.data(withJSONObject: settingsPayload),
+              let settingsJSON = String(data: settingsData, encoding: .utf8) else {
+            return store.read()
+        }
+
+        var masterFD: Int32 = -1
+        var slaveFD: Int32 = -1
+        guard openpty(&masterFD, &slaveFD, nil, nil, nil) == 0 else {
+            return store.read()
+        }
+        defer {
+            if masterFD >= 0 { close(masterFD) }
+            if slaveFD >= 0 { close(slaveFD) }
+        }
+        let flags = fcntl(masterFD, F_GETFL)
+        if flags >= 0 {
+            _ = fcntl(masterFD, F_SETFL, flags | O_NONBLOCK)
+        }
+
+        let process = Process()
+        process.executableURL = agyURL
+        process.arguments = ["--settings", settingsJSON]
+        let slaveHandle = FileHandle(fileDescriptor: slaveFD, closeOnDealloc: false)
+        process.standardInput = slaveHandle
+        process.standardOutput = slaveHandle
+        process.standardError = slaveHandle
+
+        do {
+            try process.run()
+        } catch {
+            return store.read()
+        }
+
+        // Close slave FD in parent after spawn so EOF behaves cleanly.
+        close(slaveFD)
+        slaveFD = -1
+
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline && process.isRunning {
+            _ = read(masterFD, &buffer, buffer.count)
+            if let mtime = (try? store.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               mtime > previousMTime {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        }
+
+        if process.isRunning {
+            process.terminate()
+            let killDeadline = Date().addingTimeInterval(1.0)
+            while process.isRunning && Date() < killDeadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        process.waitUntilExit()
+        return store.read()
+    }
+}
+
+func combinedLiveLimits(
+    codexReader: LiveRateLimitReader = LiveRateLimitReader(),
+    claudeStore: ClaudeStatuslineStore = ClaudeStatuslineStore(),
+    geminiStore: GeminiStatuslineStore = GeminiStatuslineStore()
+) -> [LiveRateLimit] {
     var limits = codexReader.read()
     let claudeSnapshot = claudeStore.read()
     if let claude = claudeSnapshot?.liveRateLimit,
@@ -1310,12 +1579,17 @@ func combinedLiveLimits(codexReader: LiveRateLimitReader = LiveRateLimitReader()
        !limits.contains(where: { $0.id == fable.id }) {
         limits.append(fable)
     }
+    if let gemini = geminiStore.read()?.liveRateLimit,
+       !limits.contains(where: { $0.id == gemini.id }) {
+        limits.append(gemini)
+    }
     return limits.sorted { $0.id < $1.id }
 }
 
 func codexTrackedLiveLimits(_ limits: [LiveRateLimit]) -> [LiveRateLimit] {
     limits.filter {
         $0.id != QuotaViewOption.claude.liveLimitID
+            && $0.id != QuotaViewOption.gemini.liveLimitID
             && $0.id != claudeFableLiveLimitID
     }
 }

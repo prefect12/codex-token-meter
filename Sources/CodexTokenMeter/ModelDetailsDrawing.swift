@@ -36,7 +36,7 @@ extension UsageDetailsView {
         let tableY = quotaRowsY + quotaRowsHeight + 16
         drawModelsTable(presentation: presentation, content: content, y: tableY, height: tableHeight)
         let noteY = tableY + tableHeight + 16
-        let noteRect = NSRect(x: content.minX, y: noteY, width: content.width, height: min(116, content.maxY - noteY))
+        let noteRect = NSRect(x: content.minX, y: noteY, width: content.width, height: min(132, content.maxY - noteY))
         drawPanel(noteRect)
         let report = modelSourceReport(for: snapshot)
         let scannedAt = DateFormatter.localizedString(from: report.scannedAt, dateStyle: .short, timeStyle: .short)
@@ -53,12 +53,19 @@ extension UsageDetailsView {
         )
         let trustRows = [sourceText, identificationText, pricingText, t(.modelGroupingNote)]
         for (index, text) in trustRows.enumerated() {
-            drawText(
-                text,
-                rect: NSRect(x: noteRect.minX + 16, y: noteRect.minY + 14 + CGFloat(index) * 24, width: noteRect.width - 32, height: 18),
-                font: .systemFont(ofSize: 12, weight: index == 0 ? .semibold : .medium),
-                color: NSColor.white.withAlphaComponent(index < 3 ? 0.66 : 0.44)
+            let rowRect = NSRect(
+                x: noteRect.minX + 16,
+                y: noteRect.minY + 14 + CGFloat(index) * 24,
+                width: noteRect.width - 32,
+                height: index == 3 ? 38 : 18
             )
+            let font = NSFont.systemFont(ofSize: 12, weight: index == 0 ? .semibold : .medium)
+            let color = NSColor.white.withAlphaComponent(index < 3 ? 0.66 : 0.44)
+            if index == 3 {
+                drawMultilineText(text, rect: rowRect, font: font, color: color)
+            } else {
+                drawTruncatedText(text, rect: rowRect, font: font, color: color)
+            }
         }
     }
 
@@ -123,24 +130,32 @@ extension UsageDetailsView {
         let rect = NSRect(x: content.minX, y: y, width: content.width, height: height)
         drawPanel(rect)
         drawText(t(.quotaViews), rect: NSRect(x: rect.minX + 16, y: rect.minY + 12, width: rect.width - 32, height: 20), font: .systemFont(ofSize: 15, weight: .bold), color: .white)
+        func report(for source: QuotaViewOption) -> TokenReport {
+            selectedSection == .models
+                ? modelSourceReport(for: snapshot, source: source)
+                : sourceReport(for: snapshot, source: source)
+        }
         let rows: [(String, String, TokenReport)]
         switch selectedDetailsSource {
         case .all:
-            rows = [(t(.all), t(.allDescription), modelSourceReport(for: snapshot, source: .all))]
+            rows = [(t(.all), t(.allDescription), report(for: .all))]
                 + QuotaViewOption.visiblePlatformCases.map { source in
                     switch source {
-                    case .codex: return (t(.codex), t(.codexDescription), modelSourceReport(for: snapshot, source: .codex))
-                    case .claude: return (t(.claude), t(.claudeDescription), modelSourceReport(for: snapshot, source: .claude))
-                    case .api: return ("API", t(.apiDescription), modelSourceReport(for: snapshot, source: .api))
-                    case .all: return (t(.all), t(.allDescription), modelSourceReport(for: snapshot, source: .all))
+                    case .codex: return (t(.codex), t(.codexDescription), report(for: .codex))
+                    case .gemini: return (t(.gemini), t(.geminiDescription), report(for: .gemini))
+                    case .claude: return (t(.claude), t(.claudeDescription), report(for: .claude))
+                    case .api: return ("API", t(.apiDescription), report(for: .api))
+                    case .all: return (t(.all), t(.allDescription), report(for: .all))
                     }
                 }
         case .codex:
-            rows = [(t(.codex), t(.codexDescription), modelSourceReport(for: snapshot, source: .codex))]
+            rows = [(t(.codex), t(.codexDescription), report(for: .codex))]
+        case .gemini:
+            rows = [(t(.gemini), t(.geminiDescription), report(for: .gemini))]
         case .claude:
-            rows = [(t(.claude), t(.claudeDescription), modelSourceReport(for: snapshot, source: .claude))]
+            rows = [(t(.claude), t(.claudeDescription), report(for: .claude))]
         case .api:
-            rows = [("API", t(.apiDescription), modelSourceReport(for: snapshot, source: .api))]
+            rows = [("API", t(.apiDescription), report(for: .api))]
         }
         let outputW: CGFloat = 92
         let inputW: CGFloat = 104
@@ -193,15 +208,16 @@ extension UsageDetailsView {
         drawModelShareBar(models: models, totalTokens: totalTokens, rect: NSRect(x: rect.minX + 16, y: rect.minY + 54, width: rect.width - 32, height: 8))
 
         let showsActivity = rect.width >= 1_000
-        let gap: CGFloat = 10
-        let moneyW: CGFloat = 104
+        let compactColumns = rect.width < 820
+        let gap: CGFloat = compactColumns ? 8 : 10
+        let moneyW: CGFloat = compactColumns ? 92 : 104
         let eventsW: CGFloat = 76
         let sessionsW: CGFloat = 68
-        let outputW: CGFloat = 84
-        let cacheRateW: CGFloat = 72
-        let inputW: CGFloat = 88
-        let totalW: CGFloat = 88
-        let shareW: CGFloat = 76
+        let outputW: CGFloat = compactColumns ? 70 : 84
+        let cacheRateW: CGFloat = compactColumns ? 56 : 72
+        let inputW: CGFloat = compactColumns ? 74 : 88
+        let totalW: CGFloat = compactColumns ? 74 : 88
+        let shareW: CGFloat = compactColumns ? 62 : 76
         let moneyX = rect.maxX - 16 - moneyW
         let eventsX = moneyX - gap - eventsW
         let sessionsX = eventsX - gap - sessionsW
@@ -259,7 +275,7 @@ extension UsageDetailsView {
             }
             color.setFill()
             NSBezierPath(ovalIn: NSRect(x: rect.minX + 16, y: rowY + 5, width: 8, height: 8)).fill()
-            drawText(model.name, rect: NSRect(x: nameX, y: rowY, width: nameW, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: .white)
+            drawTruncatedText(model.name, rect: NSRect(x: nameX, y: rowY, width: nameW, height: 18), font: .systemFont(ofSize: 12, weight: .semibold), color: .white)
             drawRight(shareText, rect: NSRect(x: shareX, y: rowY, width: shareW, height: 18), color: NSColor.white.withAlphaComponent(0.62), font: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold))
             drawRight(compact(model.usage.total), rect: NSRect(x: totalX, y: rowY, width: totalW, height: 18), color: .white)
             drawRight(compact(model.usage.input), rect: NSRect(x: inputX, y: rowY, width: inputW, height: 18), color: NSColor.white.withAlphaComponent(0.58))

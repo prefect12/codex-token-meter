@@ -165,6 +165,8 @@ enum StatusDisplayOption: String, CaseIterable {
 enum StatusBarMetric: String, CaseIterable {
     case codexFiveHour
     case codexWeekly
+    case geminiFiveHour
+    case geminiWeekly
     case claudeFiveHour
     case claudeWeekly
     case fableWeekly
@@ -174,6 +176,8 @@ enum StatusBarMetric: String, CaseIterable {
         switch self {
         case .codexFiveHour: return t(.statusCodexFiveHour)
         case .codexWeekly: return t(.statusCodexWeekly)
+        case .geminiFiveHour: return t(.statusGeminiFiveHour)
+        case .geminiWeekly: return t(.statusGeminiWeekly)
         case .claudeFiveHour: return t(.statusClaudeFiveHour)
         case .claudeWeekly: return t(.statusClaudeWeekly)
         case .fableWeekly: return t(.statusFableWeekly)
@@ -186,6 +190,8 @@ enum StatusBarMetric: String, CaseIterable {
         case .aibermBalance: return .api
         case .codexFiveHour, .codexWeekly:
             return .codex
+        case .geminiFiveHour, .geminiWeekly:
+            return .gemini
         case .claudeFiveHour, .claudeWeekly, .fableWeekly:
             return .claude
         }
@@ -194,9 +200,9 @@ enum StatusBarMetric: String, CaseIterable {
     var quotaMetric: HomeQuotaRingMetric? {
         switch self {
         case .aibermBalance: return nil
-        case .codexFiveHour, .claudeFiveHour:
+        case .codexFiveHour, .geminiFiveHour, .claudeFiveHour:
             return .fiveHour
-        case .codexWeekly, .claudeWeekly, .fableWeekly:
+        case .codexWeekly, .geminiWeekly, .claudeWeekly, .fableWeekly:
             return .weekly
         }
     }
@@ -206,16 +212,21 @@ enum StatusBarMetric: String, CaseIterable {
     }
 
     static func metric(source: QuotaViewOption, quotaMetric: HomeQuotaRingMetric) -> StatusBarMetric {
-        let normalizedSource: QuotaViewOption = source == .claude ? .claude : .codex
+        let normalizedSource: QuotaViewOption
+        switch source {
+        case .claude: normalizedSource = .claude
+        case .gemini: normalizedSource = .gemini
+        default: normalizedSource = .codex
+        }
         switch (normalizedSource, quotaMetric) {
         case (.codex, .fiveHour): return .codexFiveHour
         case (.codex, .weekly): return .codexWeekly
+        case (.gemini, .fiveHour): return .geminiFiveHour
+        case (.gemini, .weekly): return .geminiWeekly
         case (.claude, .fiveHour): return .claudeFiveHour
         case (.claude, .weekly): return .claudeWeekly
-        case (.all, .fiveHour): return .codexFiveHour
-        case (.all, .weekly): return .codexWeekly
-        case (.api, .fiveHour): return .codexFiveHour
-        case (.api, .weekly): return .codexWeekly
+        case (.all, .fiveHour), (.api, .fiveHour): return .codexFiveHour
+        case (.all, .weekly), (.api, .weekly): return .codexWeekly
         }
     }
 }
@@ -347,6 +358,14 @@ enum L10nKey {
     case claudeCode
     case claudeDescription
     case claudeLogs
+    case gemini
+    case geminiDescription
+    case geminiLogs
+    case geminiLocalTracked
+    case geminiNoLocalUsage
+    case geminiNoQuotaAPINote
+    case geminiTopModelShare
+    case geminiWindowActivity
     case codex
     case codexAppTotal
     case codexDescription
@@ -518,6 +537,8 @@ enum L10nKey {
     case statusBarSource
     case statusCodexFiveHour
     case statusCodexWeekly
+    case statusGeminiFiveHour
+    case statusGeminiWeekly
     case statusDailyTokens
     case statusDisplayHint
     case statusFiveHourPercent
@@ -630,6 +651,14 @@ enum L10nKey {
         case .claudeCode: return "Claude Code"
         case .claudeDescription: return "Claude Code local logs"
         case .claudeLogs: return "Claude logs"
+        case .gemini: return "Gemini"
+        case .geminiDescription: return "Antigravity & Gemini CLI local logs"
+        case .geminiLogs: return "Gemini logs"
+        case .geminiLocalTracked: return "Tracked"
+        case .geminiNoLocalUsage: return "No data"
+        case .geminiNoQuotaAPINote: return "Personal Gemini/Antigravity accounts do not expose a live remaining-quota API; showing local cache hit rate and token usage."
+        case .geminiTopModelShare: return "Top model"
+        case .geminiWindowActivity: return "Window activity"
         case .codex: return "Codex"
         case .codexAppTotal: return "Codex app total"
         case .codexDescription: return "Codex local logs"
@@ -751,7 +780,7 @@ enum L10nKey {
         case .logs: return "Logs"
         case .manualRefreshCycle: return "OpenAI refresh"
         case .modelLimit: return "Model"
-        case .modelGroupingNote: return "Model grouping comes from local Codex rollout logs, Claude Code assistant usage entries, and OpenCode session messages."
+        case .modelGroupingNote: return "Model grouping comes from local Codex rollout logs, Antigravity/Gemini transcripts, Claude Code assistant usage entries, and OpenCode session messages."
         case .modelMissingNote: return "Rows without a model label are counted in totals but cannot be assigned to a model."
         case .modelNoSearchResults: return "No matching models"
         case .modelSearchPlaceholder: return "Search models"
@@ -844,6 +873,8 @@ enum L10nKey {
         case .statusBarSource: return "Menu Bar Source"
         case .statusCodexFiveHour: return "Codex 5h"
         case .statusCodexWeekly: return "Codex 1w"
+        case .statusGeminiFiveHour: return "Gemini 5h"
+        case .statusGeminiWeekly: return "Gemini 1w"
         case .statusDailyTokens: return "24h tokens"
         case .statusDisplayHint: return "Choose one or two live quota percentages. Number 2 can be turned off."
         case .statusFiveHourPercent: return "5h %"
@@ -915,6 +946,14 @@ enum L10nKey {
         case .claudeCode: return "Claude Code"
         case .claudeDescription: return "Claude Code 本地日志"
         case .claudeLogs: return "Claude 日志"
+        case .gemini: return "Gemini"
+        case .geminiDescription: return "Antigravity 与 Gemini CLI 本地日志"
+        case .geminiLogs: return "Gemini 日志"
+        case .geminiLocalTracked: return "已统计"
+        case .geminiNoLocalUsage: return "无数据"
+        case .geminiNoQuotaAPINote: return "Gemini / Antigravity 个人账号暂无官方实时剩余额度接口，此处展示本地缓存命中率与 Token 用量。"
+        case .geminiTopModelShare: return "主力模型占比"
+        case .geminiWindowActivity: return "窗口活跃度"
         case .codex: return "Codex"
         case .codexAppTotal: return "Codex 总用量"
         case .codexDescription: return "Codex 本地日志"
@@ -1036,7 +1075,7 @@ enum L10nKey {
         case .logs: return "日志"
         case .manualRefreshCycle: return "OpenAI 手动刷新"
         case .modelLimit: return "模型"
-        case .modelGroupingNote: return "模型分组来自本地 Codex rollout 日志、Claude Code assistant usage 记录和 OpenCode 会话消息。"
+        case .modelGroupingNote: return "模型分组来自本地 Codex rollout 日志、Antigravity/Gemini 本地日志、Claude Code assistant usage 记录和 OpenCode 会话消息。"
         case .modelMissingNote: return "没有模型标签的记录会计入总量，但无法归入单个模型。"
         case .modelNoSearchResults: return "没有匹配的模型"
         case .modelSearchPlaceholder: return "搜索模型"
@@ -1129,6 +1168,8 @@ enum L10nKey {
         case .statusBarSource: return "状态栏来源"
         case .statusCodexFiveHour: return "Codex 5h"
         case .statusCodexWeekly: return "Codex 1周"
+        case .statusGeminiFiveHour: return "Gemini 5h"
+        case .statusGeminiWeekly: return "Gemini 1周"
         case .statusDailyTokens: return "24h 用量"
         case .statusDisplayHint: return "选择 1 个或 2 个实时额度百分比；数字 2 可关闭。"
         case .statusFiveHourPercent: return "5h 百分比"
@@ -1200,6 +1241,14 @@ enum L10nKey {
         case .claudeCode: return "Claude Code"
         case .claudeDescription: return "Claude Code ローカルログ"
         case .claudeLogs: return "Claude ログ"
+        case .gemini: return "Gemini"
+        case .geminiDescription: return "Antigravity・Gemini CLI ローカルログ"
+        case .geminiLogs: return "Gemini ログ"
+        case .geminiLocalTracked: return "記録済み"
+        case .geminiNoLocalUsage: return "データなし"
+        case .geminiNoQuotaAPINote: return "個人の Gemini / Antigravity アカウントには残量クォータ API がないため、ローカルのキャッシュ率とトークン使用量を表示します。"
+        case .geminiTopModelShare: return "主力モデル比率"
+        case .geminiWindowActivity: return "稼働率"
         case .codex: return "Codex"
         case .codexAppTotal: return "Codex 全体使用量"
         case .codexDescription: return "Codex ローカルログ"
@@ -1414,6 +1463,8 @@ enum L10nKey {
         case .statusBarSource: return "メニューバーソース"
         case .statusCodexFiveHour: return "Codex 5h"
         case .statusCodexWeekly: return "Codex 1週"
+        case .statusGeminiFiveHour: return "Gemini 5h"
+        case .statusGeminiWeekly: return "Gemini 1週"
         case .statusDailyTokens: return "24h 使用量"
         case .statusDisplayHint: return "ライブ制限の割合を 1 つまたは 2 つ選択します。数値 2 はオフにできます。"
         case .statusFiveHourPercent: return "5h %"
@@ -1561,6 +1612,8 @@ enum AppSettings {
     static let externalAPICostPathKey = "externalAPICostPath"
     static let profileAPITotalsEnabledKey = "profileAPITotalsEnabled"
     static let visibleUsageSourcesKey = "visibleUsageSources"
+    static let geminiDefaultSourceMigratedKey = "geminiDefaultSourceMigratedV1"
+    static let defaultVisibleUsageSources: [QuotaViewOption] = [.codex, .gemini, .api]
     static let codexHomeRingMetricKey = "codexHomeRingMetric"
     static let claudeHomeRingMetricKey = "claudeHomeRingMetric"
     static let claudeThirdRingMetricKey = "claudeThirdRingMetric"
@@ -1583,10 +1636,20 @@ enum AppSettings {
     static let defaultClaudeMonthlyPlanCost: Double = 125
 
     static var visibleUsageSources: [QuotaViewOption] {
-        let stored = UserDefaults.standard.stringArray(forKey: visibleUsageSourcesKey) ?? []
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: geminiDefaultSourceMigratedKey) {
+            defaults.set(true, forKey: geminiDefaultSourceMigratedKey)
+            let stored = defaults.stringArray(forKey: visibleUsageSourcesKey) ?? []
+            let parsed = stored.compactMap(QuotaViewOption.option(from:)).filter { $0 != .all }
+            if parsed.isEmpty || Set(parsed) == Set([QuotaViewOption.codex, .claude, .api]) {
+                defaults.set(defaultVisibleUsageSources.map(\.rawValue), forKey: visibleUsageSourcesKey)
+                return defaultVisibleUsageSources
+            }
+        }
+        let stored = defaults.stringArray(forKey: visibleUsageSourcesKey) ?? []
         let parsed = stored.compactMap(QuotaViewOption.option(from:)).filter { $0 != .all }
         let ordered = QuotaViewOption.platformCases.filter(parsed.contains)
-        return ordered.isEmpty ? QuotaViewOption.platformCases : ordered
+        return ordered.isEmpty ? defaultVisibleUsageSources : ordered
     }
 
     static func setVisibleUsageSources(_ sources: Set<QuotaViewOption>) {
@@ -1641,6 +1704,48 @@ enum AppSettings {
 
     static var claudeLogFolderDisplayPath: String {
         claudeLogFolderURLs.map { displayPath(for: $0) }.joined(separator: " + ")
+    }
+
+    static var defaultGeminiHomeURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".gemini", isDirectory: true)
+    }
+
+    static var defaultAntigravityBrainURL: URL {
+        defaultGeminiHomeURL
+            .appendingPathComponent("antigravity", isDirectory: true)
+            .appendingPathComponent("brain", isDirectory: true)
+    }
+
+    static var defaultAntigravityIDEBrainURL: URL {
+        defaultGeminiHomeURL
+            .appendingPathComponent("antigravity-ide", isDirectory: true)
+            .appendingPathComponent("brain", isDirectory: true)
+    }
+
+    static var defaultAntigravityCLIBrainURL: URL {
+        defaultGeminiHomeURL
+            .appendingPathComponent("antigravity-cli", isDirectory: true)
+            .appendingPathComponent("brain", isDirectory: true)
+    }
+
+    static var defaultGeminiCLITmpURL: URL {
+        defaultGeminiHomeURL.appendingPathComponent("tmp", isDirectory: true)
+    }
+
+    static var geminiLogFolderURLs: [URL] {
+        uniqueDirectoryURLs([
+            defaultAntigravityBrainURL,
+            defaultAntigravityIDEBrainURL,
+            defaultAntigravityCLIBrainURL,
+            defaultGeminiCLITmpURL
+        ])
+    }
+
+    static var geminiLogFolderDisplayPath: String {
+        geminiLogFolderURLs
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+            .map { displayPath(for: $0) }
+            .joined(separator: " + ")
     }
 
     static var environmentCodexHomeURL: URL? {
@@ -1856,6 +1961,8 @@ enum AppSettings {
         switch source {
         case .codex:
             return "codex.\(base)"
+        case .gemini:
+            return "gemini.\(base)"
         case .claude:
             return "claude.\(base)"
         case .all:
@@ -1871,6 +1978,8 @@ enum AppSettings {
             return defaultCodexMonthlyPlanCost + defaultClaudeMonthlyPlanCost
         case .codex:
             return monthlyPlanCost
+        case .gemini:
+            return 0
         case .claude:
             return defaultClaudeMonthlyPlanCost
         case .api:
@@ -1882,10 +1991,11 @@ enum AppSettings {
         switch source {
         case .all:
             let display = displayCurrency(for: .all)
-            return [.codex, .claude].reduce(0) { total, source in
-                total + convertCurrency(monthlyPlanCost(for: source), from: paymentCurrency(for: source), to: display)
+            let enabled = visibleUsageSources.filter { $0 == .codex || $0 == .claude || $0 == .gemini }
+            return enabled.reduce(0) { total, item in
+                total + convertCurrency(monthlyPlanCost(for: item), from: paymentCurrency(for: item), to: display)
             }
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(monthlyPlanCostKey, source: source) else { return defaultMonthlyPlanCost(for: source) }
             let stored = UserDefaults.standard.double(forKey: key)
             return stored > 0 ? stored : defaultMonthlyPlanCost(for: source)
@@ -1898,7 +2008,7 @@ enum AppSettings {
         switch source {
         case .all:
             return
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(monthlyPlanCostKey, source: source) else { return }
             UserDefaults.standard.set(max(0, value), forKey: key)
         case .api:
@@ -1923,7 +2033,7 @@ enum AppSettings {
         switch source {
         case .all:
             return displayCurrency
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(paymentCurrencyKey, source: source),
                   let raw = UserDefaults.standard.string(forKey: key),
                   let currency = CurrencyCode(rawValue: raw) else {
@@ -1939,7 +2049,7 @@ enum AppSettings {
         switch source {
         case .all:
             paymentCurrency = currency
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(paymentCurrencyKey, source: source) else { return }
             UserDefaults.standard.set(currency.rawValue, forKey: key)
         case .api:
@@ -1964,7 +2074,7 @@ enum AppSettings {
         switch source {
         case .all:
             return displayCurrency
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(displayCurrencyKey, source: source),
                   let raw = UserDefaults.standard.string(forKey: key),
                   let currency = CurrencyCode(rawValue: raw) else {
@@ -1980,7 +2090,7 @@ enum AppSettings {
         switch source {
         case .all:
             displayCurrency = currency
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(displayCurrencyKey, source: source) else { return }
             UserDefaults.standard.set(currency.rawValue, forKey: key)
         case .api:
@@ -2032,7 +2142,7 @@ enum AppSettings {
         switch source {
         case .all:
             return paymentStartDay
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(paymentStartDayKey, source: source) else { return paymentStartDay }
             let value = UserDefaults.standard.string(forKey: key)
             return (value?.isEmpty == false) ? value : paymentStartDay
@@ -2045,7 +2155,7 @@ enum AppSettings {
         switch source {
         case .all:
             paymentStartDay = value
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             guard let key = platformCostKey(paymentStartDayKey, source: source) else { return }
             if let value, !value.isEmpty {
                 UserDefaults.standard.set(value, forKey: key)

@@ -557,6 +557,7 @@ extension UsageDetailsView {
             let enabledPlatforms = Set(QuotaViewOption.visiblePlatformCases.map { source in
                 switch source {
                 case .codex: return "Codex"
+                case .gemini: return "Gemini"
                 case .claude: return "Claude"
                 case .api: return "API"
                 case .all: return ""
@@ -564,6 +565,7 @@ extension UsageDetailsView {
             })
             return rows.filter { enabledPlatforms.contains($0.platform) }
         case .codex: return rows.filter { $0.platform == "Codex" }
+        case .gemini: return rows.filter { $0.platform == "Gemini" }
         case .claude: return rows.filter { $0.platform == "Claude" }
         case .api: return rows.filter { $0.platform == "API" }
         }

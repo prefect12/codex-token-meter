@@ -3,8 +3,9 @@ import Foundation
 // MARK: - Details Snapshot Cache
 
 enum DetailsSnapshotCacheStore {
+    // Version 13 adds Gemini reports and repo insights.
     // Version 12 expands the hourly page snapshot from 24 to 48 hours.
-    private static let version = 12
+    private static let version = 13
 
     private struct Payload: Codable {
         let version: Int
@@ -60,14 +61,17 @@ enum DetailsSnapshotCacheStore {
         DetailsSnapshot(
             all: sanitized(snapshot.all),
             codex: sanitized(snapshot.codex),
+            gemini: sanitized(snapshot.gemini),
             claude: sanitized(snapshot.claude),
             api: sanitized(snapshot.api),
             recentAll: sanitized(snapshot.recentAll),
             recentCodex: sanitized(snapshot.recentCodex),
+            recentGemini: sanitized(snapshot.recentGemini),
             recentClaude: sanitized(snapshot.recentClaude),
             recentAPI: sanitized(snapshot.recentAPI),
             modelAll: snapshot.modelAll.map(sanitized),
             modelCodex: snapshot.modelCodex.map(sanitized),
+            modelGemini: snapshot.modelGemini.map(sanitized),
             modelClaude: snapshot.modelClaude.map(sanitized),
             modelAPI: snapshot.modelAPI.map(sanitized),
             modelRangeStart: snapshot.modelRangeStart,
@@ -76,6 +80,8 @@ enum DetailsSnapshotCacheStore {
             repoInsightReports: sanitize(snapshot.repoInsightReports),
             codexRepoInsights: sanitized(snapshot.codexRepoInsights),
             codexRepoInsightReports: sanitize(snapshot.codexRepoInsightReports),
+            geminiRepoInsights: sanitized(snapshot.geminiRepoInsights),
+            geminiRepoInsightReports: sanitize(snapshot.geminiRepoInsightReports),
             claudeRepoInsights: sanitized(snapshot.claudeRepoInsights),
             claudeRepoInsightReports: sanitize(snapshot.claudeRepoInsightReports),
             apiRepoInsights: sanitized(snapshot.apiRepoInsights),

@@ -72,6 +72,8 @@ extension UsageDetailsView {
                 (t(.sessions), "\(report.sessions)", accentTeal),
                 (t(.turns), "\(report.turns)", accentTeal)
             ]
+        case .gemini:
+            return geminiSourceDiagnostics(snapshot: snapshot)
         case .claude:
             return claudeSourceDiagnostics(snapshot: snapshot)
         case .api:
@@ -79,6 +81,32 @@ extension UsageDetailsView {
         case .codex:
             return codexSourceDiagnostics(snapshot: snapshot)
         }
+    }
+
+    private func geminiSourceDiagnostics(snapshot: DetailsSnapshot) -> [(String, String, NSColor)] {
+        let geminiRootExists = AppSettings.geminiLogFolderURLs.contains { FileManager.default.fileExists(atPath: $0.path) }
+        let pathText = AppSettings.geminiLogFolderDisplayPath
+        let geminiLimit = GeminiStatuslineStore().read()?.liveRateLimit
+        let quotaText: String
+        let quotaColor: NSColor
+        if let geminiLimit {
+            let fiveHour = geminiLimit.primary.map { "\(Int(round($0.remainingPercent)))% 5h" } ?? "5h --"
+            let weekly = geminiLimit.secondary.map { "\(Int(round($0.remainingPercent)))% 7d" } ?? "7d --"
+            quotaText = "\(fiveHour) / \(weekly)"
+            quotaColor = accentTeal
+        } else {
+            quotaText = t(.liveLimitUnavailable)
+            quotaColor = accentAmber
+        }
+        let report = snapshot.gemini
+        return [
+            (t(.geminiLogs), pathText.isEmpty ? t(.fileMissing) : pathText, geminiRootExists ? accentTeal : accentAmber),
+            (t(.liveQuota), quotaText, quotaColor),
+            (t(.cacheHit), String(format: "%.0f%%", report.usage.cachePercent), accentTeal),
+            (t(.models), "\(report.modelBreakdown.count)", report.modelBreakdown.isEmpty ? accentAmber : accentTeal),
+            (t(.sessions), "\(report.sessions)", report.sessions > 0 ? accentTeal : accentAmber),
+            (t(.turns), "\(report.turns)", report.turns > 0 ? accentTeal : accentAmber)
+        ]
     }
 
     private func apiSourceDiagnostics(snapshot: DetailsSnapshot) -> [(String, String, NSColor)] {
@@ -179,10 +207,10 @@ extension UsageDetailsView {
         let home = NSHomeDirectory()
         let probes: [(String, String, Bool)] = [
             ("Codex", AppSettings.logFolderDisplayPath, true),
+            ("Gemini / Antigravity", "\(home)/.gemini", true),
             ("Claude Code", "\(home)/.claude/projects", true),
             ("Cursor", "\(home)/Library/Application Support/Cursor", false),
-            ("OpenCode", "\(home)/.local/share/opencode", false),
-            ("Gemini CLI", "\(home)/.gemini", false)
+            ("OpenCode", "\(home)/.local/share/opencode", true)
         ]
         return probes.map { name, path, tracked in
             let exists = FileManager.default.fileExists(atPath: path)

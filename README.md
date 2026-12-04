@@ -1,6 +1,6 @@
 # AI Token Meter + Task Bar
 
-两个免费、开源、原生的 macOS 菜单栏工具，用来观察 Codex、Claude Code、OpenCode / OpenChamber 的本地用量与任务状态。
+两个免费、开源、原生的 macOS 菜单栏工具，用来观察 Codex、Gemini / Antigravity、Claude Code、OpenCode / OpenChamber 的本地用量与任务状态。
 
 - **AI Token Meter**：汇总 token、缓存、模型、额度周期、API 等价成本和本地磁盘占用。
 - **Task Bar**：集中显示正在运行、等待输入、已完成未读的 AI 编程任务，并快速回到原任务。
@@ -13,7 +13,7 @@
 
 | App | 当前源码版本 | 主要用途 | 安装位置 |
 | --- | --- | --- | --- |
-| AI Token Meter | `0.2.29 (43)` | 用量、额度、模型、成本、空间与配置 | `/Applications/AI Token Meter.app` |
+| AI Token Meter | `0.2.30 (44)` | 用量、额度、模型、成本、空间与配置 | `/Applications/AI Token Meter.app` |
 | Task Bar | `0.1.22 (23)` | 多来源任务收件箱与快速跳转 | `/Applications/Task Bar.app` |
 
 > `main` 可能领先于最近一次 GitHub Release。版本号来自当前源码的 bundle 元数据；下载页显示的是最近一次正式发布包。
@@ -311,7 +311,7 @@ OpenCode / OpenChamber: ~/.local/share/opencode/opencode.db
 当前源码元数据对应的输出文件名：
 
 ```text
-dist/AI-Token-Meter-0.2.29.dmg
+dist/AI-Token-Meter-0.2.30.dmg
 dist/Task-Bar-0.1.22.dmg
 ```
 

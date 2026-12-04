@@ -305,12 +305,14 @@ extension UsageDetailsView {
             return mergedTokenReport(QuotaViewOption.visiblePlatformCases.map { source in
                 switch source {
                 case .codex: return snapshot.recentCodex
+                case .gemini: return snapshot.recentGemini
                 case .claude: return snapshot.recentClaude
                 case .api: return snapshot.recentAPI
                 case .all: return TokenReport(scannedAt: snapshot.recentAll.scannedAt)
                 }
             })
         case .codex: return snapshot.recentCodex
+        case .gemini: return snapshot.recentGemini
         case .claude: return snapshot.recentClaude
         case .api: return snapshot.recentAPI
         }
@@ -383,6 +385,7 @@ extension UsageDetailsView {
         switch selectedDetailsSource {
         case .all: report = snapshot.all
         case .codex: report = snapshot.codex
+        case .gemini: report = snapshot.gemini
         case .claude: report = snapshot.claude
         case .api: report = snapshot.api
         }

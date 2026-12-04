@@ -24,6 +24,7 @@ private struct HourlyRangeCacheKey: Hashable {
 
 private struct ModelRangeReports {
     let codex: TokenReport
+    let gemini: TokenReport
     let claude: TokenReport
     let api: TokenReport
     let all: TokenReport
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let claudeModelRoutingProtectionController =
         ClaudeModelRoutingProtectionController()
     private var scanner = CodexTokenScanner(rootURLs: AppSettings.logFolderURLs)
+    private var geminiScanner = GeminiTokenScanner(rootURLs: AppSettings.geminiLogFolderURLs)
     private var claudeScanner = ClaudeTokenScanner(rootURLs: AppSettings.claudeLogFolderURLs)
     private let rateLimitReader = LiveRateLimitReader()
     private let accountUsageReader = AccountUsageReader()
@@ -304,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, self.hourlyRangeLoadGeneration == generation else { return }
             self.scanQueue.async {
                 let codex = self.scanner.scan(from: start, to: end, partition: .codex)
+                let gemini = self.geminiScanner.scan(from: start, to: end)
                 let claude = self.claudeScanner.scan(from: start, to: end)
                 let api = mergedTokenReport([
                     self.scanner.scan(from: start, to: end, partition: .api),
@@ -313,10 +316,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 let visibleSources = Set(AppSettings.visibleUsageSources)
                 let all = mergedTokenReport([
                     visibleSources.contains(.codex) ? codex : TokenReport(scannedAt: end),
+                    visibleSources.contains(.gemini) ? gemini : TokenReport(scannedAt: end),
                     visibleSources.contains(.claude) ? claude : TokenReport(scannedAt: end),
                     visibleSources.contains(.api) ? api : TokenReport(scannedAt: end)
                 ])
-                let reports = HourlyRangeReports(all: all, codex: codex, claude: claude, api: api)
+                let reports = HourlyRangeReports(all: all, codex: codex, gemini: gemini, claude: claude, api: api)
                 DispatchQueue.main.async {
                     guard self.hourlyRangeLoadGeneration == generation else { return }
                     self.hourlyRangeReportCache[key] = (reports, Date())
@@ -356,12 +360,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self else { return }
             self.scanQueue.async {
                 let codex: TokenReport
+                let gemini: TokenReport
                 let claude: TokenReport
                 if let presetDayCount {
                     codex = self.scanner.scan(days: presetDayCount, partition: .codex)
+                    gemini = self.geminiScanner.scan(days: presetDayCount)
                     claude = self.claudeScanner.scan(days: presetDayCount)
                 } else {
                     codex = self.scanner.scan(from: start, to: end, partition: .codex)
+                    gemini = self.geminiScanner.scan(from: start, to: end)
                     claude = self.claudeScanner.scan(from: start, to: end)
                 }
                 let api = mergedTokenReport([
@@ -372,10 +379,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     presetDayCount.map { OpenCodeTokenScanner.shared.scan(days: $0) }
                         ?? OpenCodeTokenScanner.shared.scan(from: start, to: end)
                 ])
-                let all = mergedTokenReport([codex, claude, api])
+                let visibleSources = Set(AppSettings.visibleUsageSources)
+                let all = mergedTokenReport([
+                    visibleSources.contains(.codex) ? codex : TokenReport(scannedAt: end),
+                    visibleSources.contains(.gemini) ? gemini : TokenReport(scannedAt: end),
+                    visibleSources.contains(.claude) ? claude : TokenReport(scannedAt: end),
+                    visibleSources.contains(.api) ? api : TokenReport(scannedAt: end)
+                ])
                 DispatchQueue.main.async {
                     let reports = ModelRangeReports(
                         codex: codex,
+                        gemini: gemini,
                         claude: claude,
                         api: api,
                         all: all,
@@ -455,18 +469,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         default: return nil
         }
         guard let codex = reportCache[ReportCacheKey(window: window, quota: .codex)],
-              let claude = reportCache[ReportCacheKey(window: window, quota: .claude)],
               let all = reportCache[ReportCacheKey(window: window, quota: .all)] else {
             return nil
         }
-        let cachedAt = min(codex.scannedAt, min(claude.scannedAt, all.scannedAt))
+        let gemini = reportCache[ReportCacheKey(window: window, quota: .gemini)] ?? geminiScanner.scan(window: window)
+        let claude = reportCache[ReportCacheKey(window: window, quota: .claude)] ?? claudeScanner.scan(window: window)
+        let cachedAt = min(codex.scannedAt, min(gemini.scannedAt, min(claude.scannedAt, all.scannedAt)))
         let api = reportCache[ReportCacheKey(window: window, quota: .api)]
             ?? mergedTokenReport([
                 scanner.scan(window: window, partition: .api),
                 ExternalAPIUsageStore.readReport(window: window),
                 OpenCodeTokenScanner.shared.scan(window: window)
             ])
-        let reports = ModelRangeReports(codex: codex, claude: claude, api: api, all: all, cachedAt: cachedAt)
+        let reports = ModelRangeReports(codex: codex, gemini: gemini, claude: claude, api: api, all: all, cachedAt: cachedAt)
         modelRangeReportCache[key] = reports
         return reports
     }
@@ -484,6 +499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard modelRangeReportCache[key] == nil else { return }
         modelRangeReportCache[key] = ModelRangeReports(
             codex: codex,
+            gemini: snapshot.modelGemini ?? snapshot.gemini,
             claude: claude,
             api: snapshot.modelAPI ?? snapshot.api,
             all: all,
@@ -505,6 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
         snapshot.modelCodex = reports.codex
+        snapshot.modelGemini = reports.gemini
         snapshot.modelClaude = reports.claude
         snapshot.modelAPI = reports.api
         snapshot.modelAll = reports.all
@@ -648,6 +665,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             latestState = DashboardState(
                 report: cached,
                 codexReport: platformReports.codex,
+                geminiReport: platformReports.gemini,
                 claudeReport: platformReports.claude,
                 apiReport: platformReports.api,
                 profileReport: profileReport(window: selectedWindow, quota: selectedQuota, accountUsage: accountUsage, localReport: cached),
@@ -669,6 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             latestState = DashboardState(
                 report: TokenReport(scannedAt: Date()),
                 codexReport: platformReports.codex,
+                geminiReport: platformReports.gemini,
                 claudeReport: platformReports.claude,
                 apiReport: platformReports.api,
                 profileReport: profileReport(window: selectedWindow, quota: selectedQuota, accountUsage: accountUsage, localReport: nil),
@@ -689,11 +708,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func cachedPlatformReports(window: WindowOption, quota: QuotaViewOption) -> (codex: TokenReport?, claude: TokenReport?, api: TokenReport?) {
-        guard quota == .all else { return (nil, nil, nil) }
+    private func cachedPlatformReports(window: WindowOption, quota: QuotaViewOption) -> (codex: TokenReport?, gemini: TokenReport?, claude: TokenReport?, api: TokenReport?) {
+        guard quota == .all else { return (nil, nil, nil, nil) }
         let enabled = Set(QuotaViewOption.visiblePlatformCases)
         return (
             enabled.contains(.codex) ? reportCache[ReportCacheKey(window: window, quota: .codex)] : nil,
+            enabled.contains(.gemini) ? reportCache[ReportCacheKey(window: window, quota: .gemini)] : nil,
             enabled.contains(.claude) ? reportCache[ReportCacheKey(window: window, quota: .claude)] : nil,
             enabled.contains(.api) ? reportCache[ReportCacheKey(window: window, quota: .api)] : nil
         )
@@ -710,6 +730,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         latestState = DashboardState(
             report: reportCache[key] ?? TokenReport(scannedAt: Date()),
             codexReport: platformReports.codex,
+            geminiReport: platformReports.gemini,
             claudeReport: platformReports.claude,
             apiReport: platformReports.api,
             profileReport: profileReport(window: window, quota: quota, accountUsage: accountUsage, localReport: reportCache[key]),
@@ -733,12 +754,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         scanQueue.async {
             let codexReport: TokenReport?
+            let geminiReport: TokenReport?
             let claudeReport: TokenReport?
             let apiReport: TokenReport?
             let report: TokenReport
             if quota == .all {
                 let enabled = Set(QuotaViewOption.visiblePlatformCases)
                 let codex = enabled.contains(.codex) ? self.scanner.scan(window: window, partition: .codex) : nil
+                let gemini = enabled.contains(.gemini) ? self.geminiScanner.scan(window: window) : nil
                 let claude = enabled.contains(.claude) ? self.claudeScanner.scan(window: window) : nil
                 let api = enabled.contains(.api) ? mergedTokenReport([
                     self.scanner.scan(window: window, partition: .api),
@@ -746,11 +769,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     OpenCodeTokenScanner.shared.scan(window: window)
                 ]) : nil
                 codexReport = codex
+                geminiReport = gemini
                 claudeReport = claude
                 apiReport = api
-                report = mergedTokenReport([codex, claude, api].compactMap { $0 })
+                report = mergedTokenReport([codex, gemini, claude, api].compactMap { $0 })
             } else {
                 codexReport = nil
+                geminiReport = nil
                 claudeReport = nil
                 apiReport = quota == .api ? self.scanReport(window: window, source: .api) : nil
                 report = apiReport ?? self.scanReport(window: window, source: quota)
@@ -758,6 +783,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let accountUsage = quota.usesCodexProfileAPI && allowProfileAPI
                 ? self.readAccountUsageIfNeeded(fallback: currentAccountUsage)
                 : currentAccountUsage
+            if forceLive && QuotaViewOption.visiblePlatformCases.contains(.gemini) {
+                GeminiCLIQuotaRefresher.shared.refreshIfNeeded(force: false)
+            }
             let freshLimits = forceLive ? combinedLiveLimits(codexReader: self.rateLimitReader) : currentLimits
             let limits = forceLive ? self.mergedLiveLimits(fresh: freshLimits, fallback: currentLimits) : currentLimits
             let freshResetCredits = forceLive ? self.resetCreditsReader.read() : currentResetCredits
@@ -779,6 +807,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.reportCache[key] = report
                 if let codexReport {
                     self.reportCache[ReportCacheKey(window: window, quota: .codex)] = codexReport
+                }
+                if let geminiReport {
+                    self.reportCache[ReportCacheKey(window: window, quota: .gemini)] = geminiReport
                 }
                 if let claudeReport {
                     self.reportCache[ReportCacheKey(window: window, quota: .claude)] = claudeReport
@@ -809,6 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     self.latestState = DashboardState(
                         report: report,
                         codexReport: codexReport ?? cachedPlatforms.codex,
+                        geminiReport: geminiReport ?? cachedPlatforms.gemini,
                         claudeReport: claudeReport ?? cachedPlatforms.claude,
                         apiReport: apiReport ?? cachedPlatforms.api,
                         profileReport: self.profileReport(window: window, quota: quota, accountUsage: self.accountUsage, localReport: report),
@@ -873,6 +905,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         scanQueue.async { [weak self] in
             guard let self else { return }
             let recentCodex = self.scanner.scan(hours: 48, partition: .codex)
+            let recentGemini = self.geminiScanner.scan(hours: 48)
             let recentClaude = self.claudeScanner.scan(hours: 48)
             let recentAPI = mergedTokenReport([
                 self.scanner.scan(hours: 48, partition: .api),
@@ -882,6 +915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let visibleSources = Set(AppSettings.visibleUsageSources)
             let recentAll = mergedTokenReport([
                 visibleSources.contains(.codex) ? recentCodex : TokenReport(scannedAt: recentCodex.scannedAt),
+                visibleSources.contains(.gemini) ? recentGemini : TokenReport(scannedAt: recentGemini.scannedAt),
                 visibleSources.contains(.claude) ? recentClaude : TokenReport(scannedAt: recentClaude.scannedAt),
                 visibleSources.contains(.api) ? recentAPI : TokenReport(scannedAt: recentAPI.scannedAt)
             ])
@@ -899,6 +933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
                 snapshot.recentAll = recentAll
                 snapshot.recentCodex = recentCodex
+                snapshot.recentGemini = recentGemini
                 snapshot.recentClaude = recentClaude
                 snapshot.recentAPI = recentAPI
                 self.detailsController.update(snapshot: snapshot)
@@ -917,7 +952,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         liveQueue.async {
             let claudeStore = ClaudeStatuslineStore()
             _ = ClaudeOAuthUsageRefresher.shared.refreshIfNeeded(store: claudeStore)
-            let freshLimits = combinedLiveLimits(codexReader: self.rateLimitReader, claudeStore: claudeStore)
+            let geminiStore = GeminiStatuslineStore()
+            if QuotaViewOption.visiblePlatformCases.contains(.gemini) {
+                _ = GeminiCLIQuotaRefresher.shared.refreshIfNeeded(store: geminiStore)
+            }
+            let freshLimits = combinedLiveLimits(codexReader: self.rateLimitReader, claudeStore: claudeStore, geminiStore: geminiStore)
             let limits = self.mergedLiveLimits(fresh: freshLimits, fallback: currentLimits)
             let freshResetCredits = self.resetCreditsReader.read()
             let effectiveResetCredits = freshResetCredits ?? currentResetCredits
@@ -1101,6 +1140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     self.latestState = DashboardState(
                         report: report,
                         codexReport: platformReports.codex,
+                        geminiReport: platformReports.gemini,
                         claudeReport: platformReports.claude,
                         apiReport: platformReports.api,
                         profileReport: self.profileReport(window: window, quota: quota, accountUsage: self.accountUsage, localReport: report),
@@ -1124,6 +1164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 } else if self.selectedWindow == window && self.selectedQuota == .all && quota != .all {
                     if quota == .codex {
                         self.latestState.codexReport = report
+                    } else if quota == .gemini {
+                        self.latestState.geminiReport = report
                     } else if quota == .claude {
                         self.latestState.claudeReport = report
                     } else if quota == .api {
@@ -1142,6 +1184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let enabled = Set(QuotaViewOption.visiblePlatformCases)
             var reports: [TokenReport] = []
             if enabled.contains(.codex) { reports.append(scanner.scan(window: window, partition: .codex)) }
+            if enabled.contains(.gemini) { reports.append(geminiScanner.scan(window: window)) }
             if enabled.contains(.claude) { reports.append(claudeScanner.scan(window: window)) }
             if enabled.contains(.api) {
                 reports.append(mergedTokenReport([
@@ -1153,6 +1196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return mergedTokenReport(reports)
         case .codex:
             return scanner.scan(window: window, partition: .codex)
+        case .gemini:
+            return geminiScanner.scan(window: window)
         case .claude:
             return claudeScanner.scan(window: window)
         case .api:
@@ -1170,6 +1215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let enabled = Set(QuotaViewOption.visiblePlatformCases)
             var reports: [TokenReport] = []
             if enabled.contains(.codex) { reports.append(scanner.scan(days: days, partition: .codex)) }
+            if enabled.contains(.gemini) { reports.append(geminiScanner.scan(days: days)) }
             if enabled.contains(.claude) { reports.append(claudeScanner.scan(days: days)) }
             if enabled.contains(.api) {
                 reports.append(mergedTokenReport([
@@ -1181,6 +1227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return mergedTokenReport(reports)
         case .codex:
             return scanner.scan(days: days, partition: .codex)
+        case .gemini:
+            return geminiScanner.scan(days: days)
         case .claude:
             return claudeScanner.scan(days: days)
         case .api:
@@ -1208,7 +1256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             accountUsage: accountUsage,
             localReport: localReport,
             localCodexReport: platformReports.codex,
-            localClaudeReport: platformReports.claude
+            localGeminiReport: platformReports.gemini,
+            localClaudeReport: platformReports.claude,
+            localAPIReport: platformReports.api
         )
     }
 
@@ -1253,7 +1303,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let store = AibermBillingStore.shared
             let balance = AibermBalancePresentation(snapshot: store.cache.account, failed: store.accountError != nil)
             button.toolTip = balance.tooltip
-        } else { button.toolTip = "AI Token Meter" }
+        } else {
+            let tipParts = metrics.map { metric in
+                let value = statusMetricText(metric, limits: limits) ?? "--"
+                return "\(metric.title): \(value)"
+            }
+            button.toolTip = tipParts.isEmpty ? "AI Token Meter" : "AI Token Meter · " + tipParts.joined(separator: " | ")
+        }
         if let hours = USRelayHours.current() {
             let metricSummary = metrics.map { $0.title + ": " + (statusMetricText($0, limits: limits) ?? "--") }.joined(separator: "\n")
             let attributed = NSMutableAttributedString(string: button.title,
@@ -1322,6 +1378,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         switch option {
         case .all, .codex:
             rawURL = "https://status.openai.com"
+        case .gemini:
+            rawURL = "https://aistudio.google.com/status"
         case .claude:
             rawURL = "https://status.claude.com"
         case .api:
@@ -1762,6 +1820,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateProgress?(0.12, .loadingCodexUsage)
         let codex = scanner.scan(days: 365, partition: .codex)
         updateProgress?(0.28, .loadingClaudeUsage)
+        let geminiDetails = geminiScanner.scanWithRepoInsights(days: 365, insightWindows: [7, 30, 90])
+        let gemini = geminiDetails.report
         let claudeDetails = claudeScanner.scanWithRepoInsights(days: 365, insightWindows: [7, 30, 90])
         let claude = claudeDetails.report
         updateProgress?(0.44, .loadingAllUsage)
@@ -1770,23 +1830,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ExternalAPIUsageStore.readReport(days: 365),
             OpenCodeTokenScanner.shared.scan(days: 365)
         ])
-        let all = mergedTokenReport([codex, claude, api])
+        let enabledSources = Set(AppSettings.visibleUsageSources)
+        let all = mergedTokenReport([
+            enabledSources.contains(.codex) ? codex : nil,
+            enabledSources.contains(.gemini) ? gemini : nil,
+            enabledSources.contains(.claude) ? claude : nil,
+            enabledSources.contains(.api) ? api : nil
+        ].compactMap { $0 })
         let recentCodex = scanner.scan(hours: 48, partition: .codex)
+        let recentGemini = geminiScanner.scan(hours: 48)
         let recentClaude = claudeScanner.scan(hours: 48)
         let recentAPI = mergedTokenReport([
             scanner.scan(hours: 48, partition: .api),
             ExternalAPIUsageStore.readReport(hours: 48),
             OpenCodeTokenScanner.shared.scan(hours: 48)
         ])
-        let recentAll = mergedTokenReport([recentCodex, recentClaude, recentAPI])
+        let recentAll = mergedTokenReport([
+            enabledSources.contains(.codex) ? recentCodex : nil,
+            enabledSources.contains(.gemini) ? recentGemini : nil,
+            enabledSources.contains(.claude) ? recentClaude : nil,
+            enabledSources.contains(.api) ? recentAPI : nil
+        ].compactMap { $0 })
         let modelCodex = scanner.scan(days: 90, partition: .codex)
+        let modelGemini = geminiScanner.scan(days: 90)
         let modelClaude = claudeScanner.scan(days: 90)
         let modelAPI = mergedTokenReport([
             scanner.scan(days: 90, partition: .api),
             ExternalAPIUsageStore.readReport(days: 90),
             OpenCodeTokenScanner.shared.scan(days: 90)
         ])
-        let modelAll = mergedTokenReport([modelCodex, modelClaude, modelAPI])
+        let modelAll = mergedTokenReport([
+            enabledSources.contains(.codex) ? modelCodex : nil,
+            enabledSources.contains(.gemini) ? modelGemini : nil,
+            enabledSources.contains(.claude) ? modelClaude : nil,
+            enabledSources.contains(.api) ? modelAPI : nil
+        ].compactMap { $0 })
         updateProgress?(0.62, .loadingRepoInsights)
         let codexRepoInsightReports = scanner.scanRepoInsights(windows: [7, 30, 90], partition: .codex)
         var apiRepoInsightReports = scanner.scanRepoInsights(windows: [7, 30, 90], partition: .api)
@@ -1798,20 +1876,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ])
             apiRepoInsightReports[days] = report
         }
+        let geminiRepoInsightReports = geminiDetails.repoInsights
         let claudeRepoInsightReports = claudeDetails.repoInsights
         let repoInsightReports = Dictionary(uniqueKeysWithValues: [7, 30, 90].map { days in
             let report = mergedRepoInsightsReport(
                 [
-                    codexRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days),
-                    claudeRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days),
-                    apiRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)
-                ],
+                    enabledSources.contains(.codex) ? (codexRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil,
+                    enabledSources.contains(.gemini) ? (geminiRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil,
+                    enabledSources.contains(.claude) ? (claudeRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil,
+                    enabledSources.contains(.api) ? (apiRepoInsightReports[days] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: days)) : nil
+                ].compactMap { $0 },
                 windowDays: days
             )
             return (days, report)
         })
         let repoInsights = repoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
         let codexRepoInsights = codexRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
+        let geminiRepoInsights = geminiRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
         let claudeRepoInsights = claudeRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
         let apiRepoInsights = apiRepoInsightReports[90] ?? RepoInsightsReport(rows: [], scannedAt: Date(), windowDays: 90)
         updateProgress?(0.82, .loadingProfileTotals)
@@ -1827,14 +1908,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return DetailsSnapshot(
             all: all,
             codex: codex,
+            gemini: gemini,
             claude: claude,
             api: api,
             recentAll: recentAll,
             recentCodex: recentCodex,
+            recentGemini: recentGemini,
             recentClaude: recentClaude,
             recentAPI: recentAPI,
             modelAll: modelAll,
             modelCodex: modelCodex,
+            modelGemini: modelGemini,
             modelClaude: modelClaude,
             modelAPI: modelAPI,
             modelRangeStart: appCalendar().startOfDay(
@@ -1845,6 +1929,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             repoInsightReports: repoInsightReports,
             codexRepoInsights: codexRepoInsights,
             codexRepoInsightReports: codexRepoInsightReports,
+            geminiRepoInsights: geminiRepoInsights,
+            geminiRepoInsightReports: geminiRepoInsightReports,
             claudeRepoInsights: claudeRepoInsights,
             claudeRepoInsightReports: claudeRepoInsightReports,
             apiRepoInsights: apiRepoInsights,
