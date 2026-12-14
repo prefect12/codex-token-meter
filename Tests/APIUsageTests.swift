@@ -15,6 +15,7 @@ struct APIUsageTests {
         try testUnknownModelsRemainUnpriced()
         try testImportCanonicalizationAndWindowFiltering()
         try testVisibleSourceSelectorOptions()
+        try testGeminiQuotaRefresh()
         print("APIUsageTests passed")
     }
 
@@ -337,6 +338,40 @@ struct APIUsageTests {
             QuotaViewOption.selectorOptions(for: [.api, .codex, .claude]) == [.all, .codex, .claude, .api],
             "source selector order should remain stable regardless of stored order"
         )
+    }
+
+    private static func testGeminiQuotaRefresh() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = GeminiStatuslineStore(url: url)
+        let legacy = #"{"capturedAt":100,"primary":{"usedPercent":25,"windowMinutes":300}}"#
+        try Data(legacy.utf8).write(to: url)
+        try require(store.read()?.liveRateLimit?.planType == "antigravity-statusline", "keep legacy cache readable")
+
+        let usage = """
+        {"command":{"name":"usage","data":{"groups":[
+          {"buckets":[{"id":"3p-5h","remaining_fraction":0.12}]},
+          {"buckets":[
+            {"id":"gemini-weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+            {"id":"gemini-5h","remaining_fraction":0,"reset_time":"2026-12-08T11:15:27.123Z"}
+          ]}
+        ]}}}
+        """
+        let snapshot = try store.captureUsage(Data(usage.utf8))
+        try require(snapshot?.primary?.remainingPercent == 0, "show exhausted Gemini quota")
+        try require(snapshot?.secondary?.remainingPercent == 100, "show full weekly quota")
+        try require(snapshot?.primary?.resetsAt != nil && snapshot?.secondary?.resetsAt == nil, "ignore epoch resets")
+        try require(snapshot?.liveRateLimit?.planType == "antigravity-usage", "identify the direct query")
+        let invalid = usage.replacingOccurrences(of: #""remaining_fraction":1,"#, with: #""remaining_fraction":true,"#)
+        _ = try store.captureUsage(Data(invalid.utf8))
+        try require(store.read()?.capturedAt == snapshot?.capturedAt, "reject malformed partial updates")
+        let hook = #"{"quota":{"gemini-5h":{"remainingFraction":0.75}}}"#
+        let interactive = try store.capture(stdinData: Data(hook.utf8))
+        try require(interactive?.primary?.remainingPercent == 75, "continue accepting interactive status lines")
+        let profile = GeminiCLIQuotaRefresher.sandboxProfile
+        try require(profile.contains("(deny process-exec"), "keep plugin subprocesses blocked in Gemini quota sandbox")
+        try require(profile.contains(#"(literal "/usr/bin/security")"#), "allow Keychain helper in Gemini quota sandbox")
+        try require(profile.contains(#"(literal "/usr/sbin/scutil")"#), "allow scutil system proxy discovery in Gemini quota sandbox")
     }
 
     private static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {

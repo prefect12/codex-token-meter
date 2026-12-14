@@ -1313,6 +1313,7 @@ struct GeminiStatuslineSnapshot: Codable {
     var secondary: RateWindow?
     var primaryPoolName: String?
     var secondaryPoolName: String?
+    var source: String?
 
     var liveRateLimit: LiveRateLimit? {
         guard primary != nil || secondary != nil else { return nil }
@@ -1321,14 +1322,13 @@ struct GeminiStatuslineSnapshot: Codable {
             name: "Gemini",
             primary: primary,
             secondary: secondary,
-            planType: "antigravity-statusline",
+            planType: source ?? "antigravity-statusline",
             capturedAt: capturedAt
         )
     }
 }
 
-/// Captures official Antigravity CLI `statusLine` JSON payloads piped to
-/// `--gemini-statusline` (documented at antigravity.google/docs/cli/reference.md).
+/// Shares one quota cache between interactive status lines and direct CLI queries.
 final class GeminiStatuslineStore {
     let url: URL
 
@@ -1350,6 +1350,33 @@ final class GeminiStatuslineStore {
         guard let quota = root["quota"] as? [String: Any] else {
             return read()
         }
+        return try capturePools(quota, source: "antigravity-statusline")
+    }
+
+    func captureUsage(_ data: Data) throws -> GeminiStatuslineSnapshot? {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let command = root["command"] as? [String: Any],
+              command["name"] as? String == "usage",
+              let payload = command["data"] as? [String: Any],
+              let groups = payload["groups"] as? [[String: Any]] else { return read() }
+
+        var pools: [String: Any] = [:]
+        for group in groups {
+            guard let buckets = group["buckets"] as? [[String: Any]] else { continue }
+            for bucket in buckets {
+                // The same response also contains third-party (Claude/GPT) quotas.
+                guard let id = bucket["id"] as? String, id == "gemini-5h" || id == "gemini-weekly" else { continue }
+                // A malformed window must not replace a valid two-window snapshot.
+                guard let fraction = bucket["remaining_fraction"],
+                      CFGetTypeID(fraction as CFTypeRef) != CFBooleanGetTypeID(),
+                      let remaining = doubleValue(fraction), (0...1).contains(remaining) else { return read() }
+                pools[id] = bucket
+            }
+        }
+        return try capturePools(pools, source: "antigravity-usage")
+    }
+
+    private func capturePools(_ quota: [String: Any], source: String) throws -> GeminiStatuslineSnapshot? {
         let now = Date()
         var primary: RateWindow?
         var secondary: RateWindow?
@@ -1388,7 +1415,8 @@ final class GeminiStatuslineStore {
             primary: primary,
             secondary: secondary,
             primaryPoolName: primaryPoolName,
-            secondaryPoolName: secondaryPoolName
+            secondaryPoolName: secondaryPoolName,
+            source: source
         )
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONEncoder.prettySorted.encode(snapshot)
@@ -1435,10 +1463,7 @@ final class GeminiStatuslineStore {
     }
 }
 
-/// Refreshes Gemini quota via the official documented Antigravity CLI (`agy`)
-/// `statusLine` hook when `agy` is installed locally. No prompts are sent and
-/// no tokens are consumed; `agy` terminates as soon as the statusline JSON
-/// payload is captured.
+/// Refreshes Gemini quota without opening an interactive Antigravity session.
 final class GeminiCLIQuotaRefresher {
     static let shared = GeminiCLIQuotaRefresher()
 
@@ -1446,7 +1471,7 @@ final class GeminiCLIQuotaRefresher {
     private var inFlight = false
     private var lastAttemptAt: Date?
     private let refreshInterval: TimeInterval = 5 * 60
-    private let timeoutSeconds: TimeInterval = 12
+    private let timeoutSeconds: TimeInterval = 20
 
     private static func agyExecutableURL() -> URL? {
         let home = NSHomeDirectory()
@@ -1492,75 +1517,49 @@ final class GeminiCLIQuotaRefresher {
             lock.unlock()
         }
 
-        let previousMTime = (try? store.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-        let executablePath = Bundle.main.executableURL?.path ?? "/Applications/AI Token Meter.app/Contents/MacOS/CodexTokenMeter"
-        let settingsPayload: [String: Any] = [
-            "statusLine": [
-                "type": "command",
-                "command": "\"\(executablePath)\" --gemini-statusline",
-                "stack_with_default": true
-            ]
-        ]
-        guard let settingsData = try? JSONSerialization.data(withJSONObject: settingsPayload),
-              let settingsJSON = String(data: settingsData, encoding: .utf8) else {
-            return store.read()
-        }
+        guard let data = queryUsage(agyURL: agyURL) else { return store.read() }
+        // An interactive session may have supplied a fresher snapshot while we waited.
+        if let latest = store.read(), latest.capturedAt > now { return latest }
+        return (try? store.captureUsage(data)) ?? store.read()
+    }
 
-        var masterFD: Int32 = -1
-        var slaveFD: Int32 = -1
-        guard openpty(&masterFD, &slaveFD, nil, nil, nil) == 0 else {
-            return store.read()
-        }
-        defer {
-            if masterFD >= 0 { close(masterFD) }
-            if slaveFD >= 0 { close(slaveFD) }
-        }
-        let flags = fcntl(masterFD, F_GETFL)
-        if flags >= 0 {
-            _ = fcntl(masterFD, F_SETFL, flags | O_NONBLOCK)
-        }
+    static let sandboxProfile = """
+    (version 1)
+    (allow default)
+    (deny process-exec
+        (require-all (require-not (literal (param "AGY")))
+                     (require-not (literal "/usr/bin/security"))
+                     (require-not (literal "/usr/sbin/scutil"))))
+    """
 
+    private func queryUsage(agyURL: URL) -> Data? {
+        // Even "usage --json" loads user plugins. Limit this invocation to the CLI,
+        // its Keychain helper, and scutil (needed for macOS system proxy discovery).
+        // Never retry outside the sandbox.
+        let executable = agyURL.resolvingSymlinksInPath().path
         let process = Process()
-        process.executableURL = agyURL
-        process.arguments = ["--settings", settingsJSON]
-        let slaveHandle = FileHandle(fileDescriptor: slaveFD, closeOnDealloc: false)
-        process.standardInput = slaveHandle
-        process.standardOutput = slaveHandle
-        process.standardError = slaveHandle
-
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        process.arguments = ["-D", "AGY=\(executable)", "-p", Self.sandboxProfile, executable, "usage", "--json"]
+        process.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            return store.read()
+            return nil
         }
 
-        // Close slave FD in parent after spawn so EOF behaves cleanly.
-        close(slaveFD)
-        slaveFD = -1
-
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while Date() < deadline && process.isRunning {
-            _ = read(masterFD, &buffer, buffer.count)
-            if let mtime = (try? store.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-               mtime > previousMTime {
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.15)
+        let timeout = DispatchWorkItem {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-
-        if process.isRunning {
-            process.terminate()
-            let killDeadline = Date().addingTimeInterval(1.0)
-            while process.isRunning && Date() < killDeadline {
-                Thread.sleep(forTimeInterval: 0.05)
-            }
-            if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)
+        defer { timeout.cancel() }
+        let data = try? output.fileHandleForReading.readToEnd()
         process.waitUntilExit()
-        return store.read()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else { return nil }
+        return data
     }
 }
 

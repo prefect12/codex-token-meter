@@ -49,14 +49,10 @@ final class USRelayStatusView: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         snapshot.color.setFill()
         NSBezierPath(ovalIn: NSRect(x: 9, y: 10, width: 7, height: 7)).fill()
-        let clockAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.62)]
-        let clockWidth = (snapshot.clock as NSString).size(withAttributes: clockAttributes).width
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        (snapshot.label as NSString).draw(in: NSRect(x: 23, y: 6, width: bounds.width - clockWidth - 38, height: 18),
+        (snapshot.label as NSString).draw(in: NSRect(x: 23, y: 6, width: bounds.width - 23 - 9, height: 18),
             withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: snapshot.color,
                 .paragraphStyle: paragraph])
-        (snapshot.clock as NSString).draw(at: NSPoint(x: bounds.width - clockWidth - 9, y: 8), withAttributes: clockAttributes)
     }
 }
